@@ -101,7 +101,8 @@ function toggleSidebar(open) {
 
 const VIEW_TITLES = {
   dashboard: 'Dashboard & Ringkasan',
-  complaints: 'Daftar Aduan Fasilitas',
+  complaints: 'Daftar Aduan Aktif',
+  completed: 'Log Aduan Selesai',
   create: 'Buat Aduan Baru',
   qrcode: 'QR Code Form Publik',
   rooms: 'Master Data Ruang',
@@ -122,6 +123,7 @@ function navigate(view) {
 
   if (view === 'dashboard') loadDashboard();
   if (view === 'complaints') loadComplaints();
+  if (view === 'completed') loadCompletedLogs();
   if (view === 'create') populateRoomSelect();
   if (view === 'qrcode') initQRCodeView();
   if (view === 'rooms') loadRoomsTable();
@@ -171,11 +173,12 @@ async function loadDashboard() {
   const tbody = document.getElementById('recentTableBody');
   const recent = data.recent_complaints || [];
   tbody.innerHTML = recent.length ? recent.map(c => `
-    <tr onclick="openComplaintDetail(${c.id})" class="hover:bg-blue-50/40 cursor-pointer transition">
+    <tr onclick="openComplaintDetail(${c.id})" class="${c.is_overdue_24h ? 'alarm-row' : 'hover:bg-blue-50/40'} cursor-pointer transition">
       <td class="px-5 py-3">
-        <div class="flex items-center gap-1.5">
+        <div class="flex flex-wrap items-center gap-1.5">
           <span class="text-xs font-bold text-blue-600">${esc(c.ticket_code)}</span>
           ${c.photo_url ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 font-semibold">📷 Foto</span>` : ''}
+          ${c.is_overdue_24h ? `<span class="alarm-badge text-[10px] px-2 py-0.5 rounded-full bg-rose-600 text-white font-bold">🚨 ALARM &gt;24 JAM</span>` : ''}
         </div>
         <div class="font-medium text-slate-800 line-clamp-1">${esc(c.title)}</div>
       </td>
@@ -192,6 +195,43 @@ async function loadDashboard() {
       <td class="px-4 py-3">${badgeStatus(c.status)}</td>
     </tr>
   `).join('') : `<tr><td colspan="6" class="px-5 py-8 text-center text-slate-400">Belum ada data aduan.</td></tr>`;
+
+  // Tampilkan Alarm SLA > 24 Jam jika ada aduan belum ditangani & tanpa catatan teknisi
+  const overdue = data.overdue_alerts || [];
+  const alarmBanner = document.getElementById('overdueAlarmBanner');
+  if (alarmBanner) {
+    if (overdue.length > 0 && isStaff()) {
+      const codes = overdue.map(o => o.ticket_code).join(', ');
+      document.getElementById('overdueAlarmText').textContent =
+        `Ada ${overdue.length} aduan (${codes}) yang sudah lebih dari 24 jam belum ditangani / tanpa catatan teknisi! Mohon segera pastikan ada teknisi yang menangani.`;
+      alarmBanner.classList.remove('hidden');
+
+      if (!window.__overdueNotified) {
+        window.__overdueNotified = true;
+        overdue.forEach(o => {
+          const exists = liveNotifications.some(n => n.id === o.id && n.source === 'alarm');
+          if (!exists) {
+            liveNotifications.unshift({
+              id: o.id,
+              ticket_code: `🚨 ${o.ticket_code} (>24 JAM)`,
+              title: o.title,
+              reporter_name: o.reporter_name,
+              reporter_role: o.reporter_role,
+              room_name: `${o.room_code} - ${o.room_name}`,
+              photo_url: o.photo_url,
+              source: 'alarm',
+            });
+            unreadNotifCount += 1;
+          }
+        });
+        updateNotifBadge();
+        renderNotifList();
+        toast(`🚨 ALARM >24 JAM: ${overdue.length} aduan belum ditangani & tanpa catatan teknisi!`, 'error');
+      }
+    } else {
+      alarmBanner.classList.add('hidden');
+    }
+  }
 
   lucide.createIcons();
 }
@@ -346,9 +386,10 @@ function renderTopRooms(rooms) {
   `).join('') : '<div class="text-xs text-slate-400">Belum ada data.</div>';
 }
 
-// --- COMPLAINTS LIST & DETAIL ---
+// --- COMPLAINTS LIST (Hanya Aduan Aktif; yang Selesai pindah ke Log Aduan Selesai) ---
 async function loadComplaints() {
   const params = new URLSearchParams();
+  params.set('exclude_completed', '1');
   const q = document.getElementById('filterSearch').value;
   const st = document.getElementById('filterStatus').value;
   const hd = document.getElementById('filterHandling').value;
@@ -362,16 +403,37 @@ async function loadComplaints() {
   const res = await apiFetch('/api/complaints?' + params.toString());
   if (!res) return;
   const list = res.data || [];
+
+  // Banner Alarm > 24 Jam di Daftar Aduan
+  const overdueList = list.filter(c => c.is_overdue_24h);
+  const lb = document.getElementById('listOverdueBanner');
+  if (lb) {
+    if (overdueList.length > 0) {
+      document.getElementById('listOverdueText').textContent =
+        `PERINGATAN ALARM >24 JAM: Terdapat ${overdueList.length} aduan belum ditangani & belum ada catatan teknisi (${overdueList.map(x => x.ticket_code).join(', ')}). Segera tugaskan teknisi & isi catatan!`;
+      lb.classList.remove('hidden');
+    } else {
+      lb.classList.add('hidden');
+    }
+  }
+
   const tbody = document.getElementById('complaintsTableBody');
   tbody.innerHTML = list.length ? list.map(c => `
-    <tr class="hover:bg-slate-50/80 transition">
+    <tr class="${c.is_overdue_24h ? 'alarm-row' : 'hover:bg-slate-50/80'} transition">
       <td class="px-5 py-3">
-        <div class="flex items-center gap-1.5">
+        <div class="flex flex-wrap items-center gap-1.5">
           <span class="text-xs font-bold text-blue-600">${esc(c.ticket_code)}</span>
           ${c.photo_url ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 font-semibold">📷 Foto</span>` : ''}
+          ${c.needs_part_replacement === 'ya' ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">🔧 Ganti Part</span>` : ''}
         </div>
         <div class="font-semibold text-slate-800">${esc(c.title)}</div>
-        <div class="text-[11px] text-slate-400">${esc(c.category)} • ${fmtDate(c.created_at)}</div>
+        <div class="text-[11px] text-slate-500">${esc(c.category)} • ${fmtDate(c.created_at)}</div>
+        ${c.is_overdue_24h ? `
+          <div class="mt-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[11px] font-bold alarm-badge">
+            <span class="alarm-icon">🚨</span>
+            <span>ALARM &gt;24 JAM (${Math.floor(c.hours_open)} jam) — Belum ditangani / tanpa catatan teknisi!</span>
+          </div>
+        ` : ''}
       </td>
       <td class="px-4 py-3">
         <div class="font-medium text-slate-800">${esc(c.reporter_name)}</div>
@@ -389,12 +451,62 @@ async function loadComplaints() {
       </td>
       <td class="px-4 py-3">${badgeStatus(c.status)}</td>
       <td class="px-4 py-3 text-right">
-        <button onclick="openComplaintDetail(${c.id})" class="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold">
+        <button onclick="openComplaintDetail(${c.id})" class="px-3 py-1.5 rounded-lg ${c.is_overdue_24h ? 'bg-rose-600 hover:bg-rose-700 text-white' : 'bg-blue-50 hover:bg-blue-100 text-blue-700'} text-xs font-semibold">
           ${isStaff() ? 'Kelola' : 'Detail'}
         </button>
       </td>
     </tr>
-  `).join('') : `<tr><td colspan="8" class="px-5 py-10 text-center text-slate-400">Tidak ada aduan yang cocok dengan filter.</td></tr>`;
+  `).join('') : `<tr><td colspan="8" class="px-5 py-10 text-center text-slate-400">Tidak ada aduan aktif. Semua aduan selesai berada di menu <strong>Log Aduan Selesai</strong>.</td></tr>`;
+}
+
+// --- LOG ADUAN SELESAI ---
+async function loadCompletedLogs() {
+  const params = new URLSearchParams();
+  params.set('status', 'selesai');
+  const q = document.getElementById('completedSearch').value;
+  if (q) params.set('q', q);
+  if (!isStaff()) params.set('all', '1');
+
+  const res = await apiFetch('/api/complaints?' + params.toString());
+  if (!res) return;
+  const list = res.data || [];
+  const tbody = document.getElementById('completedTableBody');
+  tbody.innerHTML = list.length ? list.map(c => `
+    <tr class="hover:bg-emerald-50/40 transition">
+      <td class="px-5 py-3">
+        <div class="flex items-center gap-1.5">
+          <span class="text-xs font-bold text-emerald-700">${esc(c.ticket_code)}</span>
+          ${c.photo_url ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 font-semibold">📷 Foto</span>` : ''}
+        </div>
+        <div class="font-semibold text-slate-800">${esc(c.title)}</div>
+        <div class="text-[11px] text-slate-400">${esc(c.category)} • Lapor: ${fmtDate(c.created_at)}</div>
+      </td>
+      <td class="px-4 py-3">
+        <div class="font-medium text-slate-800">${esc(c.reporter_name)}</div>
+        <span class="text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-600 capitalize">${esc(c.reporter_role)}</span>
+      </td>
+      <td class="px-4 py-3">
+        <div class="font-medium text-slate-800">${esc(c.room_code)}</div>
+        <div class="text-xs text-slate-500">${esc(c.room_name)}</div>
+      </td>
+      <td class="px-4 py-3 space-y-1">
+        <div>${badgeHandling(c.handling_type)}</div>
+        <div class="text-[11px] text-slate-600">${c.needs_part_replacement === 'ya' ? '🔧 Part: ' + esc(c.part_replacement_notes) : 'Tanpa ganti part'}</div>
+      </td>
+      <td class="px-4 py-3 text-xs text-slate-700">
+        <div>${esc(c.service_technician_name || c.service_provider_name || c.assigned_name || '-')}</div>
+        ${c.service_cost > 0 ? `<div class="text-[11px] text-slate-500">${fmtRupiah(c.service_cost)}</div>` : ''}
+      </td>
+      <td class="px-4 py-3 text-xs font-semibold text-emerald-700">${fmtDate(c.resolved_at || c.updated_at)}</td>
+      <td class="px-4 py-3 text-right">
+        <button onclick="openComplaintDetail(${c.id})" class="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold">Detail</button>
+      </td>
+    </tr>
+  `).join('') : `<tr><td colspan="7" class="px-5 py-10 text-center text-slate-400">Belum ada aduan yang selesai.</td></tr>`;
+}
+
+function exportCompletedCSV() {
+  window.location.href = '/api/complaints/export/csv?status=selesai';
 }
 
 function resetFilters() {
@@ -455,6 +567,9 @@ async function openComplaintDetail(id) {
     document.getElementById('hStatus').value = c.status;
     document.getElementById('hPriority').value = c.priority;
     document.getElementById('hHandlingType').value = c.handling_type;
+    document.getElementById('hNeedsPart').value = c.needs_part_replacement || '';
+    document.getElementById('hPartNotes').value = c.part_replacement_notes || '';
+    togglePartNotesInput();
     document.getElementById('hTechName').value = c.service_technician_name || '';
     document.getElementById('hCost').value = c.service_cost || 0;
     document.getElementById('hNotes').value = c.service_notes || '';
@@ -469,6 +584,9 @@ async function openComplaintDetail(id) {
     document.getElementById('mReadOnlyHandling').classList.remove('hidden');
     document.getElementById('roStatus').innerHTML = badgeStatus(c.status);
     document.getElementById('roHandling').innerHTML = badgeHandling(c.handling_type);
+    document.getElementById('roPart').textContent = c.needs_part_replacement === 'ya'
+      ? `Ya (${c.part_replacement_notes || '-'})`
+      : (c.needs_part_replacement === 'tidak' ? 'Tidak ada part diganti' : 'Belum dicek teknisi');
     document.getElementById('roAssigned').textContent = c.assigned_name || 'Belum ditugaskan';
     document.getElementById('roTech').textContent = c.service_technician_name || c.service_provider_name || '-';
     document.getElementById('roCost').textContent = fmtRupiah(c.service_cost);
@@ -488,29 +606,62 @@ function syncTechName() {
   }
 }
 
+function togglePartNotesInput() {
+  const val = document.getElementById('hNeedsPart').value;
+  document.getElementById('hPartNotesWrap').classList.toggle('hidden', val !== 'ya');
+}
+
 document.getElementById('handlingForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const id = document.getElementById('hComplaintId').value;
+  const statusVal = document.getElementById('hStatus').value;
+  const needsPart = document.getElementById('hNeedsPart').value;
+  const partNotes = document.getElementById('hPartNotes').value.trim();
+  const notes = document.getElementById('hNotes').value.trim();
+
+  if (statusVal !== 'menunggu') {
+    if (!needsPart) {
+      toast('Wajib menandai terlebih dahulu apakah ada part yang perlu diganti (Ya / Tidak)!', 'error');
+      document.getElementById('hNeedsPart').focus();
+      return;
+    }
+    if (needsPart === 'ya' && !partNotes) {
+      toast('Wajib mengisi rincian part yang perlu diganti!', 'error');
+      document.getElementById('hPartNotes').focus();
+      return;
+    }
+    if (!notes) {
+      toast('Wajib mengisi catatan pengecekan / tindakan teknisi sebelum mengganti status!', 'error');
+      document.getElementById('hNotes').focus();
+      return;
+    }
+  }
+
   const assignedVal = document.getElementById('hAssignedTo').value;
   const spVal = document.getElementById('hServiceProvider').value;
   const payload = {
-    status: document.getElementById('hStatus').value,
+    status: statusVal,
     priority: document.getElementById('hPriority').value,
     handling_type: document.getElementById('hHandlingType').value,
+    needs_part_replacement: needsPart,
+    part_replacement_notes: partNotes,
     assigned_to: assignedVal ? Number(assignedVal) : null,
     service_provider_id: spVal ? Number(spVal) : null,
     service_technician_name: document.getElementById('hTechName').value,
     service_cost: Number(document.getElementById('hCost').value || 0),
-    service_notes: document.getElementById('hNotes').value,
+    service_notes: notes,
   };
   await apiFetch(`/api/complaints/${id}/handling`, {
     method: 'PUT',
     body: JSON.stringify(payload),
   });
-  toast('Penanganan aduan berhasil disimpan');
+  toast(statusVal === 'selesai'
+    ? 'Aduan ditandai SELESAI dan otomatis dipindahkan ke menu Log Aduan Selesai!'
+    : 'Penanganan aduan berhasil disimpan');
   closeModal('complaintModal');
   loadDashboard();
   loadComplaints();
+  loadCompletedLogs();
 });
 
 // --- CREATE COMPLAINT (dengan opsional Foto / Screenshot) ---
@@ -943,6 +1094,8 @@ async function init() {
   }
   if (isStaff()) {
     document.getElementById('btnExportCSV').classList.remove('hidden');
+    const expComp = document.getElementById('btnExportCompletedCSV');
+    if (expComp) expComp.classList.remove('hidden');
   }
 
   // Preload master caches

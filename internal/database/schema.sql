@@ -65,6 +65,8 @@ CREATE TABLE IF NOT EXISTS complaints (
     service_technician_name TEXT DEFAULT '',
     service_notes TEXT DEFAULT '',
     service_cost REAL DEFAULT 0,
+    needs_part_replacement TEXT DEFAULT '',
+    part_replacement_notes TEXT DEFAULT '',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     resolved_at DATETIME NULL,

@@ -66,6 +66,10 @@ type Complaint struct {
 	ServiceTechnicianName string     `json:"service_technician_name"`
 	ServiceNotes          string     `json:"service_notes"`
 	ServiceCost           float64    `json:"service_cost"`
+	NeedsPartReplacement  string     `json:"needs_part_replacement"` // "" | "tidak" | "ya"
+	PartReplacementNotes  string     `json:"part_replacement_notes"`
+	IsOverdue24h          bool       `json:"is_overdue_24h"`
+	HoursOpen             float64    `json:"hours_open"`
 	CreatedAt             time.Time  `json:"created_at"`
 	UpdatedAt             time.Time  `json:"updated_at"`
 	ResolvedAt            *time.Time `json:"resolved_at"`
@@ -126,4 +130,5 @@ type DashboardResponse struct {
 	TopRooms         []LabelCount     `json:"top_rooms"`
 	TechnicianStats  []TechnicianStat `json:"technician_stats"`
 	RecentComplaints []Complaint      `json:"recent_complaints"`
+	OverdueAlerts    []Complaint      `json:"overdue_alerts"`
 }

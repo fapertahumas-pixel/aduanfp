@@ -14,14 +14,15 @@ type ComplaintRepo struct {
 }
 
 type ComplaintFilter struct {
-	Status       string
-	HandlingType string
-	ReporterRole string
-	RoomID       int64
-	Priority     string
-	Search       string
-	ReporterID   int64 // jika > 0, hanya tampilkan aduan milik pelapor ini
-	AssignedTo   int64 // jika > 0, filter berdasarkan petugas
+	Status           string
+	ExcludeCompleted bool
+	HandlingType     string
+	ReporterRole     string
+	RoomID           int64
+	Priority         string
+	Search           string
+	ReporterID       int64 // jika > 0, hanya tampilkan aduan milik pelapor ini
+	AssignedTo       int64 // jika > 0, filter berdasarkan petugas
 }
 
 const complaintSelectBase = `
@@ -38,6 +39,7 @@ SELECT
 	c.status, c.handling_type,
 	c.service_provider_id, COALESCE(sp.name, ''), COALESCE(sp.type, ''),
 	c.service_technician_name, c.service_notes, c.service_cost,
+	COALESCE(c.needs_part_replacement, ''), COALESCE(c.part_replacement_notes, ''),
 	c.created_at, c.updated_at, c.resolved_at
 FROM complaints c
 LEFT JOIN users rep ON c.reporter_id = rep.id
@@ -60,6 +62,7 @@ func scanComplaint(scanner interface{ Scan(...interface{}) error }) (models.Comp
 		&c.Status, &c.HandlingType,
 		&spID, &c.ServiceProviderName, &c.ServiceProviderType,
 		&c.ServiceTechnicianName, &c.ServiceNotes, &c.ServiceCost,
+		&c.NeedsPartReplacement, &c.PartReplacementNotes,
 		&c.CreatedAt, &c.UpdatedAt, &resolvedAt,
 	)
 	if err != nil {
@@ -77,6 +80,16 @@ func scanComplaint(scanner interface{ Scan(...interface{}) error }) (models.Comp
 		t := resolvedAt.Time
 		c.ResolvedAt = &t
 	}
+	// Hitung SLA 24 jam: belum selesai/ditolak, usia >= 24 jam, dan belum ditangani/tanpa catatan teknisi
+	c.HoursOpen = time.Since(c.CreatedAt).Hours()
+	if c.HoursOpen < 0 {
+		c.HoursOpen = 0
+	}
+	if c.Status != "selesai" && c.Status != "ditolak" && c.HoursOpen >= 24.0 {
+		if c.Status == "menunggu" || strings.TrimSpace(c.ServiceNotes) == "" || strings.TrimSpace(c.NeedsPartReplacement) == "" {
+			c.IsOverdue24h = true
+		}
+	}
 	return c, nil
 }
 
@@ -87,6 +100,9 @@ func (r *ComplaintRepo) List(f ComplaintFilter) ([]models.Complaint, error) {
 	if f.Status != "" {
 		where = append(where, "c.status = ?")
 		args = append(args, f.Status)
+	}
+	if f.ExcludeCompleted {
+		where = append(where, "c.status != 'selesai'")
 	}
 	if f.HandlingType != "" {
 		where = append(where, "c.handling_type = ?")
@@ -220,6 +236,8 @@ type UpdateHandlingInput struct {
 	ServiceTechnicianName string
 	ServiceNotes          string
 	ServiceCost           float64
+	NeedsPartReplacement  string
+	PartReplacementNotes  string
 	Priority              string
 	LogNote               string
 }
@@ -242,19 +260,26 @@ func (r *ComplaintRepo) UpdateHandling(id int64, in UpdateHandlingInput, actorID
 			service_technician_name = ?,
 			service_notes = ?,
 			service_cost = ?,
+			needs_part_replacement = ?,
+			part_replacement_notes = ?,
 			priority = ?,
 			updated_at = ?,
 			resolved_at = CASE WHEN ? = 'selesai' THEN COALESCE(resolved_at, ?) ELSE NULL END
 		WHERE id = ?`,
 		in.Status, in.HandlingType, in.AssignedTo, in.ServiceProviderID,
-		in.ServiceTechnicianName, in.ServiceNotes, in.ServiceCost, in.Priority,
+		in.ServiceTechnicianName, in.ServiceNotes, in.ServiceCost,
+		in.NeedsPartReplacement, in.PartReplacementNotes, in.Priority,
 		now, in.Status, resolvedAt, id,
 	)
 	if err != nil {
 		return err
 	}
 
-	action := fmt.Sprintf("Status: %s | Penanganan: %s", in.Status, in.HandlingType)
+	partInfo := "Tidak ganti part"
+	if in.NeedsPartReplacement == "ya" {
+		partInfo = "Perlu ganti part: " + in.PartReplacementNotes
+	}
+	action := fmt.Sprintf("Status: %s | Penanganan: %s | %s", in.Status, in.HandlingType, partInfo)
 	note := in.LogNote
 	if note == "" {
 		note = in.ServiceNotes
@@ -468,15 +493,28 @@ func (r *ComplaintRepo) GetDashboard(reporterID int64) (*models.DashboardRespons
 		resp.TechnicianStats = []models.TechnicianStat{}
 	}
 
-	// 8. Recent 6 Complaints
-	recent, err := r.List(ComplaintFilter{ReporterID: reporterID})
+	// 8. Recent 6 Complaints & Overdue >24h Alerts
+	allList, err := r.List(ComplaintFilter{ReporterID: reporterID})
 	if err == nil {
-		if len(recent) > 6 {
-			recent = recent[:6]
+		var overdue []models.Complaint
+		for _, item := range allList {
+			if item.IsOverdue24h {
+				overdue = append(overdue, item)
+			}
 		}
-		resp.RecentComplaints = recent
+		if overdue == nil {
+			overdue = []models.Complaint{}
+		}
+		resp.OverdueAlerts = overdue
+
+		if len(allList) > 6 {
+			resp.RecentComplaints = allList[:6]
+		} else {
+			resp.RecentComplaints = allList
+		}
 	} else {
 		resp.RecentComplaints = []models.Complaint{}
+		resp.OverdueAlerts = []models.Complaint{}
 	}
 
 	return resp, nil

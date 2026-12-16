@@ -58,6 +58,10 @@
             <i data-lucide="clipboard-list" class="w-4 h-4"></i>
             <span>Daftar Aduan</span>
           </button>
+          <button onclick="navigate('completed')" data-nav="completed" class="nav-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition">
+            <i data-lucide="check-square" class="w-4 h-4"></i>
+            <span>Log Aduan Selesai</span>
+          </button>
           <button onclick="navigate('create')" data-nav="create" class="nav-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition">
             <i data-lucide="plus-circle" class="w-4 h-4"></i>
             <span>Buat Aduan Baru</span>
@@ -174,6 +178,18 @@
             <button id="liveBannerBtn" class="px-3.5 py-1.5 rounded-xl bg-white text-blue-700 font-semibold text-xs hover:bg-blue-50 transition">Lihat Aduan</button>
           </div>
 
+          <!-- ALARM SLA > 24 JAM BANNER -->
+          <div id="overdueAlarmBanner" class="hidden bg-rose-600 text-white rounded-2xl p-4 shadow-lg shadow-rose-600/25 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <span class="text-2xl alarm-icon shrink-0">🚨</span>
+              <div>
+                <div class="text-xs font-extrabold uppercase tracking-wider text-rose-100 alarm-badge">ALARM SLA &gt; 24 JAM — PERHATIAN ADMIN &amp; TEKNISI</div>
+                <div id="overdueAlarmText" class="text-sm font-semibold mt-0.5"></div>
+              </div>
+            </div>
+            <button onclick="navigate('complaints')" class="px-4 py-2 rounded-xl bg-white text-rose-700 font-bold text-xs hover:bg-rose-50 transition">Periksa Sekarang &rarr;</button>
+          </div>
+
           <!-- KPI Summary Cards -->
           <div class="grid grid-cols-2 lg:grid-cols-6 gap-4" id="kpiCards"></div>
 
@@ -258,19 +274,25 @@
           </div>
         </section>
 
-        <!-- VIEW: COMPLAINTS LIST -->
+        <!-- VIEW: COMPLAINTS LIST (Hanya Aduan Aktif — Selesai pindah ke Log Aduan Selesai) -->
         <section id="view-complaints" class="hidden space-y-5">
+          <div id="listOverdueBanner" class="hidden bg-rose-50 border-2 border-rose-300 text-rose-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <span class="text-xl alarm-icon">🚨</span>
+              <div class="text-xs sm:text-sm font-semibold" id="listOverdueText"></div>
+            </div>
+          </div>
+
           <div class="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm">
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
               <input id="filterSearch" type="text" placeholder="Cari tiket, judul, ruang, teknisi..." oninput="loadComplaints()"
                 class="lg:col-span-2 px-3.5 py-2 rounded-xl border border-slate-200 text-sm focus:border-blue-500 outline-none" />
               <select id="filterStatus" onchange="loadComplaints()" class="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white">
-                <option value="">Semua Status</option>
+                <option value="">Semua Status Aktif</option>
                 <option value="menunggu">Menunggu</option>
                 <option value="ditinjau">Ditinjau</option>
                 <option value="diproses">Diproses</option>
                 <option value="perlu_servis">Perlu Servis</option>
-                <option value="selesai">Selesai</option>
                 <option value="ditolak">Ditolak</option>
               </select>
               <select id="filterHandling" onchange="loadComplaints()" class="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white">
@@ -311,6 +333,42 @@
                   </tr>
                 </thead>
                 <tbody id="complaintsTableBody" class="divide-y divide-slate-100"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW: LOG ADUAN SELESAI -->
+        <section id="view-completed" class="hidden space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="font-heading text-lg font-bold text-slate-900">Log Aduan yang Sudah Selesai</h2>
+              <p class="text-xs text-slate-500">Arsip seluruh aduan yang telah selesai ditangani (otomatis dipindahkan dari Daftar Aduan)</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <input id="completedSearch" type="text" placeholder="Cari tiket, judul, ruang..." oninput="loadCompletedLogs()"
+                class="px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white outline-none focus:border-blue-500" />
+              <button id="btnExportCompletedCSV" onclick="exportCompletedCSV()" class="hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition">
+                <i data-lucide="download" class="w-3.5 h-3.5"></i> Ekspor CSV
+              </button>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <thead class="bg-emerald-50/70 text-xs uppercase text-emerald-900 font-semibold">
+                  <tr>
+                    <th class="px-5 py-3">Tiket & Aduan</th>
+                    <th class="px-4 py-3">Pelapor</th>
+                    <th class="px-4 py-3">Ruangan</th>
+                    <th class="px-4 py-3">Penanganan & Part</th>
+                    <th class="px-4 py-3">Tenaga Servis</th>
+                    <th class="px-4 py-3">Tgl Selesai</th>
+                    <th class="px-4 py-3 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="completedTableBody" class="divide-y divide-slate-100"></tbody>
               </table>
             </div>
           </div>
@@ -623,6 +681,23 @@
                 </select>
               </div>
 
+              <!-- Wajib Tanda Penggantian Part -->
+              <div class="p-3 rounded-xl bg-amber-50/80 border border-amber-200 space-y-2">
+                <div>
+                  <label class="block text-xs font-bold text-amber-900 mb-1">Apakah Ada Part yang Perlu Diganti? * <span class="font-normal text-amber-700">(Wajib diisi sebelum ganti status)</span></label>
+                  <select id="hNeedsPart" onchange="togglePartNotesInput()" class="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-sm font-semibold">
+                    <option value="">-- Wajib Pilih: Ya / Tidak --</option>
+                    <option value="tidak">Tidak Ada Part yang Perlu Diganti</option>
+                    <option value="ya">Ya, Ada Part yang Perlu Diganti</option>
+                  </select>
+                </div>
+                <div id="hPartNotesWrap" class="hidden">
+                  <label class="block text-xs font-semibold text-amber-900 mb-1">Rincian Part yang Perlu Diganti *</label>
+                  <input id="hPartNotes" type="text" placeholder="Contoh: Kapasitor AC 2.5uF, Kabel HDMI 5m, Lampu LED 18W"
+                    class="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-sm" />
+                </div>
+              </div>
+
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label class="block text-xs font-semibold text-slate-700 mb-1">Petugas Penanggung Jawab</label>
@@ -648,8 +723,8 @@
               </div>
 
               <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Catatan Tindakan / Hasil Servis</label>
-                <textarea id="hNotes" rows="3" placeholder="Catat hasil pengecekan, komponen yang diganti, atau alasan perlu servis..."
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Catatan Tindakan / Pengecekan Teknisi * <span class="text-rose-600 font-normal">(Wajib diisi untuk ubah status)</span></label>
+                <textarea id="hNotes" rows="3" placeholder="Catat hasil pengecekan, kondisi part, atau progres penanganan agar tidak memicu alarm 24 jam..."
                   class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm"></textarea>
               </div>
 
@@ -663,6 +738,7 @@
             <h4 class="font-heading font-bold text-slate-900">Informasi Penanganan & Servis</h4>
             <div class="flex justify-between"><span class="text-slate-500">Status:</span><span id="roStatus" class="font-semibold"></span></div>
             <div class="flex justify-between"><span class="text-slate-500">Kebutuhan Servis:</span><span id="roHandling" class="font-semibold"></span></div>
+            <div class="flex justify-between"><span class="text-slate-500">Penggantian Part:</span><span id="roPart" class="font-semibold"></span></div>
             <div class="flex justify-between"><span class="text-slate-500">Petugas:</span><span id="roAssigned" class="font-semibold"></span></div>
             <div class="flex justify-between"><span class="text-slate-500">Tenaga Servis:</span><span id="roTech" class="font-semibold"></span></div>
             <div class="flex justify-between"><span class="text-slate-500">Estimasi/Biaya:</span><span id="roCost" class="font-semibold"></span></div>

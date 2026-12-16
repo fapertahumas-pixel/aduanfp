@@ -35,6 +35,8 @@ type updateHandlingReq struct {
 	ServiceTechnicianName string  `json:"service_technician_name"`
 	ServiceNotes          string  `json:"service_notes"`
 	ServiceCost           float64 `json:"service_cost"`
+	NeedsPartReplacement  string  `json:"needs_part_replacement"` // "ya" | "tidak"
+	PartReplacementNotes  string  `json:"part_replacement_notes"`
 	Priority              string  `json:"priority"`
 	LogNote               string  `json:"log_note"`
 }
@@ -45,12 +47,13 @@ func (h *ComplaintHandler) List(c *gin.Context) {
 
 	roomID, _ := strconv.ParseInt(c.Query("room_id"), 10, 64)
 	filter := repository.ComplaintFilter{
-		Status:       c.Query("status"),
-		HandlingType: c.Query("handling_type"),
-		ReporterRole: c.Query("reporter_role"),
-		RoomID:       roomID,
-		Priority:     c.Query("priority"),
-		Search:       strings.TrimSpace(c.Query("q")),
+		Status:           c.Query("status"),
+		ExcludeCompleted: c.Query("exclude_completed") == "1",
+		HandlingType:     c.Query("handling_type"),
+		ReporterRole:     c.Query("reporter_role"),
+		RoomID:           roomID,
+		Priority:         c.Query("priority"),
+		Search:           strings.TrimSpace(c.Query("q")),
 	}
 
 	if c.Query("mine") == "1" || (!auth.IsStaffRole(role) && c.Query("all") != "1") {
@@ -185,6 +188,26 @@ func (h *ComplaintHandler) UpdateHandling(c *gin.Context) {
 		return
 	}
 
+	// Wajib isi tanda penggantian part & catatan teknisi sebelum mengganti status
+	needsPart := strings.TrimSpace(req.NeedsPartReplacement)
+	partNotes := strings.TrimSpace(req.PartReplacementNotes)
+	serviceNotes := strings.TrimSpace(req.ServiceNotes)
+
+	if req.Status != "menunggu" {
+		if needsPart != "ya" && needsPart != "tidak" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Wajib menandai terlebih dahulu apakah ada part yang perlu diganti (Ya / Tidak) sebelum mengganti status"})
+			return
+		}
+		if needsPart == "ya" && partNotes == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Wajib mengisi rincian part yang perlu diganti"})
+			return
+		}
+		if serviceNotes == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Wajib mengisi catatan pengecekan / tindakan teknisi sebelum mengganti status"})
+			return
+		}
+	}
+
 	priority := req.Priority
 	if priority == "" {
 		priority = existing.Priority
@@ -196,8 +219,10 @@ func (h *ComplaintHandler) UpdateHandling(c *gin.Context) {
 		AssignedTo:            req.AssignedTo,
 		ServiceProviderID:     req.ServiceProviderID,
 		ServiceTechnicianName: strings.TrimSpace(req.ServiceTechnicianName),
-		ServiceNotes:          strings.TrimSpace(req.ServiceNotes),
+		ServiceNotes:          serviceNotes,
 		ServiceCost:           req.ServiceCost,
+		NeedsPartReplacement:  needsPart,
+		PartReplacementNotes:  partNotes,
 		Priority:              priority,
 		LogNote:               strings.TrimSpace(req.LogNote),
 	}
@@ -244,7 +269,7 @@ func (h *ComplaintHandler) ExportCSV(c *gin.Context) {
 	_ = w.Write([]string{
 		"Kode Tiket", "Tanggal", "Judul", "Kategori", "Prioritas",
 		"Pelapor", "Role Pelapor", "Ruangan", "Gedung",
-		"Status", "Kebutuhan Servis", "Petugas", "Tenaga Servis",
+		"Status", "Kebutuhan Servis", "Ganti Part", "Rincian Part", "Petugas", "Tenaga Servis",
 		"Biaya Servis (Rp)", "Catatan Penanganan", "Tanggal Selesai",
 	})
 
@@ -265,6 +290,8 @@ func (h *ComplaintHandler) ExportCSV(c *gin.Context) {
 			item.RoomBuilding,
 			item.Status,
 			item.HandlingType,
+			item.NeedsPartReplacement,
+			item.PartReplacementNotes,
 			item.AssignedName,
 			item.ServiceTechnicianName,
 			fmt.Sprintf("%.0f", item.ServiceCost),

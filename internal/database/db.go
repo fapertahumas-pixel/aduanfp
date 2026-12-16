@@ -35,6 +35,8 @@ func Open(dbPath string) (*sql.DB, error) {
 		`ALTER TABLE complaints ADD COLUMN public_reporter_phone TEXT DEFAULT ''`,
 		`ALTER TABLE complaints ADD COLUMN photo_url TEXT DEFAULT ''`,
 		`ALTER TABLE complaint_logs ADD COLUMN actor_label TEXT DEFAULT ''`,
+		`ALTER TABLE complaints ADD COLUMN needs_part_replacement TEXT DEFAULT ''`,
+		`ALTER TABLE complaints ADD COLUMN part_replacement_notes TEXT DEFAULT ''`,
 	}
 	for _, m := range migrations {
 		_, _ = db.Exec(m) // abaikan jika kolom sudah ada
