@@ -26,8 +26,46 @@ type PublicHandler struct {
 func (h *PublicHandler) PublicFormPage(c *gin.Context) {
 	roomCode := strings.TrimSpace(c.Query("room"))
 	c.HTML(http.StatusOK, "public_form.html", gin.H{
-		"Title":    "Formulir Aduan Fasilitas Kampus — AduanFP",
+		"Title":    "Formulir Aduan Fasilitas — Bagian Umum & Perlengkapan UNEJ",
 		"RoomCode": roomCode,
+	})
+}
+
+// TrackTicketPage merender halaman publik untuk cek status aduan melalui nomor tiket.
+func (h *PublicHandler) TrackTicketPage(c *gin.Context) {
+	kode := strings.TrimSpace(c.Query("kode"))
+	c.HTML(http.StatusOK, "track_ticket.html", gin.H{
+		"Title":      "Cek Status Aduan (Tiket) — Bagian Umum & Perlengkapan UNEJ",
+		"TicketCode": kode,
+	})
+}
+
+// NextTicketPreview mengembalikan estimasi nomor tiket otomatis berikutnya untuk ditampilkan di kolom tiket form.
+func (h *PublicHandler) NextTicketPreview(c *gin.Context) {
+	code, err := h.Complaints.GenerateTicketCode()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal membuat preview tiket"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"next_ticket": code})
+}
+
+// TrackTicketAPI mengembalikan detail tiket & timeline riwayat progres berdasarkan kode tiket (publik tanpa login).
+func (h *PublicHandler) TrackTicketAPI(c *gin.Context) {
+	code := strings.TrimSpace(c.Param("code"))
+	if code == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Nomor tiket wajib dimasukkan"})
+		return
+	}
+	item, err := h.Complaints.FindByTicketCode(code)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Nomor tiket '" + code + "' tidak ditemukan. Periksa kembali kode tiket Anda."})
+		return
+	}
+	logs, _ := h.Complaints.GetLogs(item.ID)
+	c.JSON(http.StatusOK, gin.H{
+		"data": item,
+		"logs": logs,
 	})
 }
 

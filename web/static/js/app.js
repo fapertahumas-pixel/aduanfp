@@ -514,9 +514,26 @@ document.getElementById('handlingForm').addEventListener('submit', async (e) => 
 });
 
 // --- CREATE COMPLAINT (dengan opsional Foto / Screenshot) ---
-function populateRoomSelect() {
+async function populateRoomSelect() {
   const sel = document.getElementById('cRoom');
   sel.innerHTML = roomsCache.map(r => `<option value="${r.id}">${esc(r.code)} - ${esc(r.name)} (${esc(r.building)})</option>`).join('');
+  try {
+    const res = await fetch('/api/public/next-ticket');
+    const json = await res.json();
+    if (json.next_ticket) {
+      document.getElementById('cTicketPreview').value = json.next_ticket;
+    }
+  } catch (e) {}
+}
+
+function copyPortalTicketLink() {
+  const val = document.getElementById('portalPopupLink').value;
+  navigator.clipboard.writeText(val).then(() => toast('Link tiket berhasil disalin'));
+}
+
+function closePortalTicketPopup() {
+  document.getElementById('portalTicketPopup').classList.add('hidden');
+  navigate('complaints');
 }
 
 function previewPortalPhoto(input) {
@@ -562,7 +579,15 @@ document.getElementById('createComplaintForm').addEventListener('submit', async 
   document.getElementById('createComplaintForm').reset();
   document.getElementById('cPhotoPlaceholder').classList.remove('hidden');
   document.getElementById('cPhotoPreviewWrap').classList.add('hidden');
-  navigate('complaints');
+
+  // Tampilkan Pop-up Informasi Bagian Umum & Perlengkapan UNEJ + Link Tiket
+  const ticketCode = data.data && data.data.ticket_code ? data.data.ticket_code : '';
+  const trackUrl = `${window.location.origin}/cek-tiket?kode=${encodeURIComponent(ticketCode)}`;
+  document.getElementById('portalPopupCode').textContent = ticketCode;
+  document.getElementById('portalPopupLink').value = trackUrl;
+  document.getElementById('portalPopupTrackBtn').href = trackUrl;
+  document.getElementById('portalTicketPopup').classList.remove('hidden');
+  lucide.createIcons();
 });
 
 // --- QR CODE FORM PUBLIK ---

@@ -153,6 +153,15 @@ func (r *ComplaintRepo) FindByID(id int64) (*models.Complaint, error) {
 	return &item, nil
 }
 
+func (r *ComplaintRepo) FindByTicketCode(code string) (*models.Complaint, error) {
+	row := r.DB.QueryRow(complaintSelectBase+" WHERE UPPER(c.ticket_code) = UPPER(?)", strings.TrimSpace(code))
+	item, err := scanComplaint(row)
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
 func (r *ComplaintRepo) GenerateTicketCode() (string, error) {
 	year := time.Now().Year()
 	var count int

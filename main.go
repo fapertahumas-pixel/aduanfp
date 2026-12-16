@@ -51,17 +51,20 @@ func main() {
 
 	// Halaman Web (Fullstack Monolith Go)
 	r.GET("/login", pageH.LoginPage)
-	r.GET("/lapor", publicH.PublicFormPage) // Formulir Publik Tanpa Login (via QR Code)
+	r.GET("/lapor", publicH.PublicFormPage)      // Formulir Publik Tanpa Login (via QR Code)
+	r.GET("/cek-tiket", publicH.TrackTicketPage) // Halaman Publik Cek Status Aduan via Tiket
 	r.GET("/", pageH.AppPage)
 
-	// Public API (Auth + Form Aduan Publik)
+	// Public API (Auth + Form Aduan Publik + Cek Tiket)
 	api := r.Group("/api")
 	{
 		api.POST("/auth/login", authH.Login)
 		api.POST("/auth/register", authH.Register)
 		api.POST("/auth/logout", authH.Logout)
 		api.GET("/public/rooms", publicH.PublicRooms)
+		api.GET("/public/next-ticket", publicH.NextTicketPreview)
 		api.POST("/public/complaints", publicH.CreatePublicComplaint)
+		api.GET("/public/track/:code", publicH.TrackTicketAPI)
 	}
 
 	// Protected API (membutuhkan login)

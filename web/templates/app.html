@@ -66,6 +66,10 @@
             <i data-lucide="qr-code" class="w-4 h-4"></i>
             <span>QR Code Form Publik</span>
           </button>
+          <a href="/cek-tiket" target="_blank" class="nav-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition">
+            <i data-lucide="ticket" class="w-4 h-4"></i>
+            <span>Cek Aduan (Tiket)</span>
+          </a>
 
           <div id="masterNavGroup" class="hidden pt-3">
             <div class="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Master Data</div>
@@ -320,6 +324,14 @@
               <p class="text-sm text-slate-500 mt-1">Laporkan kendala fasilitas ruang kuliah, laboratorium, ruang dosen, atau sarana kampus lainnya.</p>
             </div>
             <form id="createComplaintForm" class="space-y-4">
+              <div class="p-3.5 rounded-2xl bg-blue-50/70 border border-blue-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <label class="block text-[11px] font-bold uppercase tracking-wider text-blue-700">Nomor Tiket Aduan (Otomatis dari Sistem)</label>
+                  <p class="text-[11px] text-slate-500">Nomor tiket otomatis diterbitkan dan diteruskan ke Bagian Umum & Perlengkapan Universitas Jember.</p>
+                </div>
+                <input id="cTicketPreview" type="text" readonly value="Otomatis..."
+                  class="sm:w-44 px-3.5 py-2 rounded-xl bg-white border border-blue-200 font-mono font-bold text-sm text-blue-800 text-center outline-none cursor-not-allowed" />
+              </div>
               <div>
                 <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Judul Aduan *</label>
                 <input id="cTitle" type="text" required placeholder="Contoh: AC Ruang 204 tidak dingin dan meneteskan air"
@@ -811,6 +823,41 @@
         </div>
         <button type="submit" class="w-full py-2.5 rounded-xl bg-blue-600 text-white font-semibold text-sm">Simpan Pengguna</button>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL: POP-UP TIKET BERHASIL DIKIRIM (PORTAL) -->
+  <div id="portalTicketPopup" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 sm:p-7 text-center space-y-4">
+      <div class="w-16 h-16 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center">
+        <i data-lucide="check-circle-2" class="w-9 h-9"></i>
+      </div>
+      <div>
+        <span class="inline-block px-3 py-1 rounded-full bg-blue-50 text-blue-700 text-[11px] font-bold uppercase tracking-wider">Laporan Diterima</span>
+        <h3 class="font-heading text-xl font-extrabold text-slate-900 mt-2">Aduan Berhasil Dikirim!</h3>
+        <p class="text-sm text-slate-600 mt-2 leading-relaxed">
+          Laporan Anda telah otomatis diteruskan ke <strong>Bagian Umum dan Perlengkapan Universitas Jember</strong> dan akan segera diproses oleh Teknisi / Staff terkait.
+        </p>
+      </div>
+      <div class="p-4 rounded-2xl bg-blue-50 border border-blue-200 space-y-1.5">
+        <div class="text-[11px] font-bold uppercase tracking-wider text-blue-600">Nomor Tiket Anda</div>
+        <div id="portalPopupCode" class="font-mono font-extrabold text-2xl text-blue-900"></div>
+      </div>
+      <div class="text-left">
+        <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Link Cek Status Tiket</label>
+        <div class="flex gap-2">
+          <input id="portalPopupLink" type="text" readonly class="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono text-slate-700" />
+          <button type="button" onclick="copyPortalTicketLink()" class="px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold">Salin</button>
+        </div>
+      </div>
+      <div class="pt-1 flex flex-col gap-2">
+        <a id="portalPopupTrackBtn" href="/cek-tiket" target="_blank" class="w-full py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-heading font-bold text-sm transition inline-flex items-center justify-center gap-2">
+          <i data-lucide="search" class="w-4 h-4"></i> Cek Status Aduan Sekarang
+        </a>
+        <button type="button" onclick="closePortalTicketPopup()" class="w-full py-2.5 rounded-2xl border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-semibold">
+          Tutup & Lihat Daftar Aduan
+        </button>
+      </div>
     </div>
   </div>
 
