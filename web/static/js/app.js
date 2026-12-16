@@ -1,0 +1,689 @@
+// AduanFP Frontend Controller (Vanilla JS + Chart.js + Lucide)
+let currentUser = null;
+let roomsCache = [];
+let providersCache = [];
+let workersCache = [];
+let charts = {};
+
+const STATUS_META = {
+  menunggu:     { label: 'Menunggu',     cls: 'bg-amber-50 text-amber-700 border-amber-200' },
+  ditinjau:     { label: 'Ditinjau',     cls: 'bg-sky-50 text-sky-700 border-sky-200' },
+  diproses:     { label: 'Diproses',     cls: 'bg-blue-50 text-blue-700 border-blue-200' },
+  perlu_servis: { label: 'Perlu Servis', cls: 'bg-purple-50 text-purple-700 border-purple-200' },
+  selesai:      { label: 'Selesai',      cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  ditolak:      { label: 'Ditolak',      cls: 'bg-rose-50 text-rose-700 border-rose-200' },
+};
+
+const HANDLING_META = {
+  belum_ditentukan: { label: 'Belum Ditentukan', cls: 'bg-slate-100 text-slate-600' },
+  atasi_sendiri:    { label: 'Atasi Sendiri',    cls: 'bg-teal-50 text-teal-700 border border-teal-200' },
+  perlu_servis:     { label: 'Perlu Servis',     cls: 'bg-orange-50 text-orange-700 border border-orange-200' },
+};
+
+const PRIORITY_META = {
+  rendah:  { label: 'Rendah',  cls: 'text-slate-600 bg-slate-100' },
+  sedang:  { label: 'Sedang',  cls: 'text-blue-700 bg-blue-50' },
+  tinggi:  { label: 'Tinggi',  cls: 'text-amber-700 bg-amber-50' },
+  darurat: { label: 'Darurat', cls: 'text-rose-700 bg-rose-50 font-bold' },
+};
+
+function isStaff() {
+  return currentUser && ['admin', 'koordinator', 'teknisi'].includes(currentUser.role);
+}
+function isAdmin() {
+  return currentUser && ['admin', 'koordinator'].includes(currentUser.role);
+}
+
+function fmtRupiah(num) {
+  return 'Rp ' + Number(num || 0).toLocaleString('id-ID');
+}
+
+function fmtDate(iso) {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function esc(str) {
+  return String(str || '').replace(/[&<>"']/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]));
+}
+
+function badgeStatus(s) {
+  const m = STATUS_META[s] || { label: s, cls: 'bg-slate-100 text-slate-700' };
+  return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${m.cls}">${m.label}</span>`;
+}
+function badgeHandling(h) {
+  const m = HANDLING_META[h] || { label: h, cls: 'bg-slate-100 text-slate-600' };
+  return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-lg text-xs font-medium ${m.cls}">${m.label}</span>`;
+}
+function badgePriority(p) {
+  const m = PRIORITY_META[p] || { label: p, cls: 'bg-slate-100 text-slate-600' };
+  return `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium ${m.cls}">${m.label}</span>`;
+}
+
+function toast(msg, type = 'success') {
+  const c = document.getElementById('toastContainer');
+  const el = document.createElement('div');
+  const color = type === 'error' ? 'bg-rose-600 text-white' : 'bg-slate-900 text-white';
+  el.className = `toast-enter px-4 py-3 rounded-xl shadow-lg text-sm font-medium ${color}`;
+  el.textContent = msg;
+  c.appendChild(el);
+  setTimeout(() => el.remove(), 3500);
+}
+
+async function apiFetch(url, opts = {}) {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    ...opts,
+  });
+  if (res.status === 401) {
+    window.location.href = '/login';
+    return null;
+  }
+  const data = await res.json();
+  if (!res.ok) {
+    toast(data.error || 'Terjadi kesalahan', 'error');
+    throw new Error(data.error || 'API Error');
+  }
+  return data;
+}
+
+function toggleSidebar(open) {
+  const sb = document.getElementById('sidebar');
+  const bd = document.getElementById('sidebarBackdrop');
+  sb.classList.toggle('-translate-x-full', !open);
+  bd.classList.toggle('hidden', !open);
+}
+
+const VIEW_TITLES = {
+  dashboard: 'Dashboard & Ringkasan',
+  complaints: 'Daftar Aduan Fasilitas',
+  create: 'Buat Aduan Baru',
+  rooms: 'Master Data Ruang',
+  providers: 'Tenaga Servis & Vendor',
+  users: 'Pengguna & Role',
+};
+
+function navigate(view) {
+  document.querySelectorAll('main > section').forEach(s => s.classList.add('hidden'));
+  const target = document.getElementById('view-' + view);
+  if (target) target.classList.remove('hidden');
+
+  document.querySelectorAll('.nav-item').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.nav === view);
+  });
+  document.getElementById('pageTitle').textContent = VIEW_TITLES[view] || 'AduanFP';
+  toggleSidebar(false);
+
+  if (view === 'dashboard') loadDashboard();
+  if (view === 'complaints') loadComplaints();
+  if (view === 'create') populateRoomSelect();
+  if (view === 'rooms') loadRoomsTable();
+  if (view === 'providers') loadProvidersTable();
+  if (view === 'users') loadUsersTable();
+}
+
+async function logout() {
+  await fetch('/api/auth/logout', { method: 'POST' });
+  window.location.href = '/login';
+}
+
+// --- DASHBOARD ---
+async function loadDashboard() {
+  const data = await apiFetch('/api/dashboard');
+  if (!data) return;
+  const s = data.summary;
+
+  const kpis = [
+    { label: 'Total Aduan', value: s.total_complaints, sub: `${s.total_rooms} ruang terdaftar`, accent: 'from-blue-600 to-indigo-600', icon: 'layers' },
+    { label: 'Menunggu', value: s.pending_count, sub: 'Perlu tindak lanjut', accent: 'from-amber-500 to-orange-500', icon: 'clock' },
+    { label: 'Sedang Diproses', value: s.in_progress_count, sub: 'Dikerjakan petugas', accent: 'from-sky-500 to-blue-600', icon: 'loader' },
+    { label: 'Atasi Sendiri', value: s.self_handled_count, sub: 'Penanganan internal', accent: 'from-teal-500 to-emerald-600', icon: 'check-circle-2' },
+    { label: 'Perlu Servis', value: s.need_service_count, sub: fmtRupiah(s.total_service_cost), accent: 'from-purple-600 to-fuchsia-600', icon: 'wrench' },
+    { label: 'Pekerjaan Selesai', value: s.completed_count, sub: `${s.completion_rate.toFixed(1)}% selesai`, accent: 'from-emerald-600 to-green-600', icon: 'award' },
+  ];
+
+  document.getElementById('kpiCards').innerHTML = kpis.map(k => `
+    <div class="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm card-hover">
+      <div class="flex items-center justify-between mb-2">
+        <span class="text-xs font-semibold text-slate-500">${k.label}</span>
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-br ${k.accent} text-white flex items-center justify-center shadow-sm">
+          <i data-lucide="${k.icon}" class="w-4 h-4"></i>
+        </div>
+      </div>
+      <div class="font-heading text-2xl font-extrabold text-slate-900">${k.value}</div>
+      <div class="text-[11px] text-slate-500 mt-1 truncate">${k.sub}</div>
+    </div>
+  `).join('');
+
+  renderMonthlyChart(data.monthly_stats || []);
+  renderHandlingChart(data.by_handling_type || []);
+  renderTechnicianChart(data.technician_stats || []);
+  renderRoleChart(data.by_reporter_role || []);
+  renderTopRooms(data.top_rooms || []);
+
+  const tbody = document.getElementById('recentTableBody');
+  const recent = data.recent_complaints || [];
+  tbody.innerHTML = recent.length ? recent.map(c => `
+    <tr onclick="openComplaintDetail(${c.id})" class="hover:bg-blue-50/40 cursor-pointer transition">
+      <td class="px-5 py-3">
+        <div class="text-xs font-bold text-blue-600">${esc(c.ticket_code)}</div>
+        <div class="font-medium text-slate-800 line-clamp-1">${esc(c.title)}</div>
+      </td>
+      <td class="px-4 py-3">
+        <div class="text-slate-800 font-medium">${esc(c.reporter_name)}</div>
+        <div class="text-xs text-slate-500 capitalize">${esc(c.reporter_role)}</div>
+      </td>
+      <td class="px-4 py-3">
+        <div class="text-slate-800">${esc(c.room_code)}</div>
+        <div class="text-xs text-slate-500">${esc(c.room_name)}</div>
+      </td>
+      <td class="px-4 py-3">${badgeHandling(c.handling_type)}</td>
+      <td class="px-4 py-3 text-slate-700 text-xs">${esc(c.service_technician_name || c.service_provider_name || c.assigned_name || '-')}</td>
+      <td class="px-4 py-3">${badgeStatus(c.status)}</td>
+    </tr>
+  `).join('') : `<tr><td colspan="6" class="px-5 py-8 text-center text-slate-400">Belum ada data aduan.</td></tr>`;
+
+  lucide.createIcons();
+}
+
+function destroyChart(key) {
+  if (charts[key]) {
+    charts[key].destroy();
+    delete charts[key];
+  }
+}
+
+function renderMonthlyChart(stats) {
+  destroyChart('monthly');
+  const ctx = document.getElementById('monthlyChart');
+  charts.monthly = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: stats.map(s => s.month),
+      datasets: [
+        {
+          label: 'Total Aduan Masuk',
+          data: stats.map(s => s.total),
+          backgroundColor: 'rgba(148, 163, 184, 0.35)',
+          borderColor: '#64748b',
+          borderWidth: 1,
+          borderRadius: 6,
+        },
+        {
+          label: 'Selesai (Atasi Sendiri)',
+          data: stats.map(s => s.self_handled),
+          backgroundColor: '#14b8a6',
+          borderRadius: 6,
+        },
+        {
+          label: 'Selesai (Perlu Servis)',
+          data: stats.map(s => s.need_service),
+          backgroundColor: '#6366f1',
+          borderRadius: 6,
+        },
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { family: 'Inter', size: 11 } } } },
+      scales: {
+        y: { beginAtZero: true, ticks: { stepSize: 1 } },
+        x: { grid: { display: false } }
+      }
+    }
+  });
+}
+
+function renderHandlingChart(items) {
+  destroyChart('handling');
+  const map = { atasi_sendiri: 0, perlu_servis: 0, belum_ditentukan: 0 };
+  items.forEach(i => { map[i.label] = i.count; });
+
+  const ctx = document.getElementById('handlingChart');
+  charts.handling = new Chart(ctx, {
+    type: 'doughnut',
+    data: {
+      labels: ['Atasi Sendiri', 'Perlu Servis', 'Belum Ditentukan'],
+      datasets: [{
+        data: [map.atasi_sendiri, map.perlu_servis, map.belum_ditentukan],
+        backgroundColor: ['#14b8a6', '#f97316', '#cbd5e1'],
+        borderWidth: 0,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: '68%',
+      plugins: { legend: { display: false } }
+    }
+  });
+
+  document.getElementById('handlingLegend').innerHTML = `
+    <div class="p-2 rounded-xl bg-teal-50"><div class="font-bold text-teal-700">${map.atasi_sendiri}</div><div class="text-[11px] text-teal-600">Atasi Sendiri</div></div>
+    <div class="p-2 rounded-xl bg-orange-50"><div class="font-bold text-orange-700">${map.perlu_servis}</div><div class="text-[11px] text-orange-600">Perlu Servis</div></div>
+    <div class="p-2 rounded-xl bg-slate-100"><div class="font-bold text-slate-700">${map.belum_ditentukan}</div><div class="text-[11px] text-slate-500">Belum Cek</div></div>
+  `;
+}
+
+function renderTechnicianChart(stats) {
+  destroyChart('tech');
+  const ctx = document.getElementById('technicianChart');
+  charts.tech = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: stats.map(s => s.name),
+      datasets: [
+        {
+          label: 'Pekerjaan Selesai',
+          data: stats.map(s => s.completed),
+          backgroundColor: '#10b981',
+          borderRadius: 6,
+        },
+        {
+          label: 'Sedang Berjalan',
+          data: stats.map(s => s.in_progress),
+          backgroundColor: '#f59e0b',
+          borderRadius: 6,
+        }
+      ]
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } },
+      scales: { x: { beginAtZero: true, ticks: { stepSize: 1 } }, y: { grid: { display: false } } }
+    }
+  });
+}
+
+function renderRoleChart(items) {
+  destroyChart('role');
+  const ctx = document.getElementById('roleChart');
+  const labelMap = { mahasiswa: 'Mahasiswa', dosen: 'Dosen', tendik: 'Tendik', admin: 'Admin', teknisi: 'Teknisi', koordinator: 'Koordinator' };
+  charts.role = new Chart(ctx, {
+    type: 'doughnut',
+    data: {
+      labels: items.map(i => labelMap[i.label] || i.label),
+      datasets: [{
+        data: items.map(i => i.count),
+        backgroundColor: ['#3b82f6', '#8b5cf6', '#10b981', '#f59e0b', '#ec4899'],
+        borderWidth: 0,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: '60%',
+      plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } } }
+    }
+  });
+}
+
+function renderTopRooms(rooms) {
+  const max = Math.max(1, ...rooms.map(r => r.count));
+  document.getElementById('topRoomsList').innerHTML = rooms.length ? rooms.map(r => `
+    <div>
+      <div class="flex justify-between text-xs mb-1">
+        <span class="font-medium text-slate-700 truncate pr-2">${esc(r.label)}</span>
+        <span class="font-bold text-slate-900">${r.count}</span>
+      </div>
+      <div class="h-2 bg-slate-100 rounded-full overflow-hidden">
+        <div class="h-full bg-blue-600 rounded-full" style="width:${Math.round((r.count / max) * 100)}%"></div>
+      </div>
+    </div>
+  `).join('') : '<div class="text-xs text-slate-400">Belum ada data.</div>';
+}
+
+// --- COMPLAINTS LIST & DETAIL ---
+async function loadComplaints() {
+  const params = new URLSearchParams();
+  const q = document.getElementById('filterSearch').value;
+  const st = document.getElementById('filterStatus').value;
+  const hd = document.getElementById('filterHandling').value;
+  const rl = document.getElementById('filterRole').value;
+  if (q) params.set('q', q);
+  if (st) params.set('status', st);
+  if (hd) params.set('handling_type', hd);
+  if (rl) params.set('reporter_role', rl);
+  if (!isStaff()) params.set('all', '1');
+
+  const res = await apiFetch('/api/complaints?' + params.toString());
+  if (!res) return;
+  const list = res.data || [];
+  const tbody = document.getElementById('complaintsTableBody');
+  tbody.innerHTML = list.length ? list.map(c => `
+    <tr class="hover:bg-slate-50/80 transition">
+      <td class="px-5 py-3">
+        <div class="text-xs font-bold text-blue-600">${esc(c.ticket_code)}</div>
+        <div class="font-semibold text-slate-800">${esc(c.title)}</div>
+        <div class="text-[11px] text-slate-400">${esc(c.category)} • ${fmtDate(c.created_at)}</div>
+      </td>
+      <td class="px-4 py-3">
+        <div class="font-medium text-slate-800">${esc(c.reporter_name)}</div>
+        <span class="text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-600 capitalize">${esc(c.reporter_role)}</span>
+      </td>
+      <td class="px-4 py-3">
+        <div class="font-medium text-slate-800">${esc(c.room_code)}</div>
+        <div class="text-xs text-slate-500">${esc(c.room_name)}</div>
+      </td>
+      <td class="px-4 py-3">${badgePriority(c.priority)}</td>
+      <td class="px-4 py-3">${badgeHandling(c.handling_type)}</td>
+      <td class="px-4 py-3 text-xs text-slate-700">
+        <div>${esc(c.service_technician_name || c.service_provider_name || c.assigned_name || '-')}</div>
+        ${c.service_cost > 0 ? `<div class="text-[11px] text-slate-500">${fmtRupiah(c.service_cost)}</div>` : ''}
+      </td>
+      <td class="px-4 py-3">${badgeStatus(c.status)}</td>
+      <td class="px-4 py-3 text-right">
+        <button onclick="openComplaintDetail(${c.id})" class="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold">
+          ${isStaff() ? 'Kelola' : 'Detail'}
+        </button>
+      </td>
+    </tr>
+  `).join('') : `<tr><td colspan="8" class="px-5 py-10 text-center text-slate-400">Tidak ada aduan yang cocok dengan filter.</td></tr>`;
+}
+
+function resetFilters() {
+  document.getElementById('filterSearch').value = '';
+  document.getElementById('filterStatus').value = '';
+  document.getElementById('filterHandling').value = '';
+  document.getElementById('filterRole').value = '';
+  loadComplaints();
+}
+
+function exportCSV() {
+  const params = new URLSearchParams();
+  if (document.getElementById('filterStatus').value) params.set('status', document.getElementById('filterStatus').value);
+  if (document.getElementById('filterHandling').value) params.set('handling_type', document.getElementById('filterHandling').value);
+  if (document.getElementById('filterRole').value) params.set('reporter_role', document.getElementById('filterRole').value);
+  window.location.href = '/api/complaints/export/csv?' + params.toString();
+}
+
+async function openComplaintDetail(id) {
+  const res = await apiFetch('/api/complaints/' + id);
+  if (!res) return;
+  const c = res.data;
+  const logs = res.logs || [];
+
+  document.getElementById('mTicket').textContent = c.ticket_code;
+  document.getElementById('mTitle').textContent = c.title;
+  document.getElementById('mReporter').textContent = `${c.reporter_name} (${c.reporter_role.toUpperCase()})`;
+  document.getElementById('mRoom').textContent = `${c.room_code} - ${c.room_name} (${c.room_building})`;
+  document.getElementById('mCategory').textContent = c.category;
+  document.getElementById('mCreated').textContent = fmtDate(c.created_at);
+  document.getElementById('mDesc').textContent = c.description;
+
+  document.getElementById('mLogs').innerHTML = logs.length ? logs.map(l => `
+    <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-xs">
+      <div class="flex justify-between font-semibold text-slate-800">
+        <span>${esc(l.action)}</span>
+        <span class="text-slate-400 font-normal">${fmtDate(l.created_at)}</span>
+      </div>
+      <div class="text-slate-600 mt-0.5">${esc(l.note || '-')}</div>
+      <div class="text-[11px] text-slate-400 mt-0.5">Oleh: ${esc(l.actor_name)} (${esc(l.actor_role)})</div>
+    </div>
+  `).join('') : '<div class="text-xs text-slate-400">Belum ada riwayat.</div>';
+
+  if (isStaff()) {
+    document.getElementById('mStaffFormWrap').classList.remove('hidden');
+    document.getElementById('mReadOnlyHandling').classList.add('hidden');
+
+    document.getElementById('hComplaintId').value = c.id;
+    document.getElementById('hStatus').value = c.status;
+    document.getElementById('hPriority').value = c.priority;
+    document.getElementById('hHandlingType').value = c.handling_type;
+    document.getElementById('hTechName').value = c.service_technician_name || '';
+    document.getElementById('hCost').value = c.service_cost || 0;
+    document.getElementById('hNotes').value = c.service_notes || '';
+
+    document.getElementById('hAssignedTo').innerHTML = `<option value="">-- Belum Ditugaskan --</option>` +
+      workersCache.map(w => `<option value="${w.id}" ${c.assigned_to === w.id ? 'selected' : ''}>${esc(w.name)} (${esc(w.role)})</option>`).join('');
+
+    document.getElementById('hServiceProvider').innerHTML = `<option value="">-- Pilih Tenaga / Vendor --</option>` +
+      providersCache.map(p => `<option value="${p.id}" data-name="${esc(p.name)}" ${c.service_provider_id === p.id ? 'selected' : ''}>[${p.type.toUpperCase()}] ${esc(p.name)}</option>`).join('');
+  } else {
+    document.getElementById('mStaffFormWrap').classList.add('hidden');
+    document.getElementById('mReadOnlyHandling').classList.remove('hidden');
+    document.getElementById('roStatus').innerHTML = badgeStatus(c.status);
+    document.getElementById('roHandling').innerHTML = badgeHandling(c.handling_type);
+    document.getElementById('roAssigned').textContent = c.assigned_name || 'Belum ditugaskan';
+    document.getElementById('roTech').textContent = c.service_technician_name || c.service_provider_name || '-';
+    document.getElementById('roCost').textContent = fmtRupiah(c.service_cost);
+    document.getElementById('roNotes').textContent = c.service_notes || 'Belum ada catatan penanganan.';
+  }
+
+  document.getElementById('complaintModal').classList.remove('hidden');
+  lucide.createIcons();
+}
+
+function syncTechName() {
+  const sel = document.getElementById('hServiceProvider');
+  const opt = sel.options[sel.selectedIndex];
+  const techInput = document.getElementById('hTechName');
+  if (opt && opt.dataset.name && !techInput.value) {
+    techInput.value = opt.dataset.name;
+  }
+}
+
+document.getElementById('handlingForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const id = document.getElementById('hComplaintId').value;
+  const assignedVal = document.getElementById('hAssignedTo').value;
+  const spVal = document.getElementById('hServiceProvider').value;
+  const payload = {
+    status: document.getElementById('hStatus').value,
+    priority: document.getElementById('hPriority').value,
+    handling_type: document.getElementById('hHandlingType').value,
+    assigned_to: assignedVal ? Number(assignedVal) : null,
+    service_provider_id: spVal ? Number(spVal) : null,
+    service_technician_name: document.getElementById('hTechName').value,
+    service_cost: Number(document.getElementById('hCost').value || 0),
+    service_notes: document.getElementById('hNotes').value,
+  };
+  await apiFetch(`/api/complaints/${id}/handling`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+  toast('Penanganan aduan berhasil disimpan');
+  closeModal('complaintModal');
+  loadDashboard();
+  loadComplaints();
+});
+
+// --- CREATE COMPLAINT ---
+function populateRoomSelect() {
+  const sel = document.getElementById('cRoom');
+  sel.innerHTML = roomsCache.map(r => `<option value="${r.id}">${esc(r.code)} - ${esc(r.name)} (${esc(r.building)})</option>`).join('');
+}
+
+document.getElementById('createComplaintForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const payload = {
+    title: document.getElementById('cTitle').value,
+    room_id: Number(document.getElementById('cRoom').value),
+    category: document.getElementById('cCategory').value,
+    priority: document.getElementById('cPriority').value,
+    description: document.getElementById('cDesc').value,
+  };
+  const res = await apiFetch('/api/complaints', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  toast(res.message || 'Aduan berhasil dikirim');
+  document.getElementById('createComplaintForm').reset();
+  navigate('complaints');
+});
+
+// --- MASTER ROOMS ---
+async function loadRoomsTable() {
+  const res = await apiFetch('/api/rooms');
+  if (!res) return;
+  roomsCache = res.data || [];
+  document.getElementById('roomsTableBody').innerHTML = roomsCache.map(r => `
+    <tr>
+      <td class="px-5 py-3 font-bold text-blue-700">${esc(r.code)}</td>
+      <td class="px-4 py-3 font-medium text-slate-800">${esc(r.name)}</td>
+      <td class="px-4 py-3 text-slate-600">${esc(r.building)} • ${esc(r.floor)}</td>
+      <td class="px-4 py-3 text-slate-600">${esc(r.category)}</td>
+      <td class="px-4 py-3 text-slate-600">${r.capacity} orang</td>
+      <td class="px-4 py-3"><span class="px-2.5 py-0.5 rounded-full text-xs font-semibold ${r.status === 'aktif' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'} capitalize">${esc(r.status)}</span></td>
+      <td class="px-4 py-3 text-right">
+        <button onclick="deleteRoom(${r.id})" class="text-xs font-semibold text-rose-600 hover:underline">Hapus</button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function openRoomModal() { document.getElementById('roomModal').classList.remove('hidden'); }
+document.getElementById('roomForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  await apiFetch('/api/rooms', {
+    method: 'POST',
+    body: JSON.stringify({
+      code: document.getElementById('rmCode').value,
+      name: document.getElementById('rmName').value,
+      building: document.getElementById('rmBuilding').value,
+      floor: document.getElementById('rmFloor').value,
+      category: document.getElementById('rmCat').value,
+      capacity: Number(document.getElementById('rmCap').value || 0),
+      status: 'aktif',
+    })
+  });
+  toast('Ruangan berhasil ditambahkan');
+  document.getElementById('roomForm').reset();
+  closeModal('roomModal');
+  loadRoomsTable();
+});
+async function deleteRoom(id) {
+  if (!confirm('Hapus ruangan ini?')) return;
+  await apiFetch('/api/rooms/' + id, { method: 'DELETE' });
+  toast('Ruangan dihapus');
+  loadRoomsTable();
+}
+
+// --- MASTER SERVICE PROVIDERS ---
+async function loadProvidersTable() {
+  const res = await apiFetch('/api/service-providers');
+  if (!res) return;
+  providersCache = res.data || [];
+  document.getElementById('providersTableBody').innerHTML = providersCache.map(p => `
+    <tr>
+      <td class="px-5 py-3 font-semibold text-slate-800">${esc(p.name)}</td>
+      <td class="px-4 py-3"><span class="px-2.5 py-0.5 rounded-full text-xs font-semibold ${p.type === 'internal' ? 'bg-teal-50 text-teal-700' : 'bg-orange-50 text-orange-700'} capitalize">${esc(p.type)}</span></td>
+      <td class="px-4 py-3 text-slate-700">${esc(p.specialty)}</td>
+      <td class="px-4 py-3 text-slate-600">${esc(p.company || '-')}</td>
+      <td class="px-4 py-3 text-xs text-slate-600"><div>${esc(p.phone || '-')}</div><div class="text-slate-400">${esc(p.email || '')}</div></td>
+      <td class="px-4 py-3 text-right">
+        <button onclick="deleteProvider(${p.id})" class="text-xs font-semibold text-rose-600 hover:underline">Hapus</button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function openProviderModal() { document.getElementById('providerModal').classList.remove('hidden'); }
+document.getElementById('providerForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  await apiFetch('/api/service-providers', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: document.getElementById('spName').value,
+      type: document.getElementById('spType').value,
+      specialty: document.getElementById('spSpec').value,
+      company: document.getElementById('spCompany').value,
+      phone: document.getElementById('spPhone').value,
+      email: document.getElementById('spEmail').value,
+    })
+  });
+  toast('Tenaga servis ditambahkan');
+  document.getElementById('providerForm').reset();
+  closeModal('providerModal');
+  loadProvidersTable();
+});
+async function deleteProvider(id) {
+  if (!confirm('Hapus tenaga servis ini?')) return;
+  await apiFetch('/api/service-providers/' + id, { method: 'DELETE' });
+  toast('Tenaga servis dihapus');
+  loadProvidersTable();
+}
+
+// --- MASTER USERS ---
+async function loadUsersTable() {
+  const res = await apiFetch('/api/users');
+  if (!res) return;
+  const list = res.data || [];
+  document.getElementById('usersTableBody').innerHTML = list.map(u => `
+    <tr>
+      <td class="px-5 py-3">
+        <div class="font-semibold text-slate-800">${esc(u.name)}</div>
+        <div class="text-xs text-slate-500">${esc(u.email)}</div>
+      </td>
+      <td class="px-4 py-3"><span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 capitalize">${esc(u.role)}</span></td>
+      <td class="px-4 py-3 text-slate-600 text-xs">${esc(u.nim_nip || '-')}</td>
+      <td class="px-4 py-3 text-slate-600 text-xs">${esc(u.unit_kerja || '-')}</td>
+      <td class="px-4 py-3 text-slate-600 text-xs">${esc(u.specialty || '-')}</td>
+      <td class="px-4 py-3 text-slate-600 text-xs">${esc(u.phone || '-')}</td>
+    </tr>
+  `).join('');
+}
+
+function openUserModal() { document.getElementById('userModal').classList.remove('hidden'); }
+document.getElementById('userForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  await apiFetch('/api/users', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: document.getElementById('uName').value,
+      email: document.getElementById('uEmail').value,
+      password: document.getElementById('uPass').value,
+      role: document.getElementById('uRole').value,
+      nim_nip: document.getElementById('uNim').value,
+      unit_kerja: document.getElementById('uUnit').value,
+      phone: document.getElementById('uPhone').value,
+      specialty: document.getElementById('uSpec').value,
+    })
+  });
+  toast('Pengguna berhasil ditambahkan');
+  document.getElementById('userForm').reset();
+  closeModal('userModal');
+  loadUsersTable();
+});
+
+function closeModal(id) {
+  document.getElementById(id).classList.add('hidden');
+}
+
+// --- INIT ---
+async function init() {
+  const me = await apiFetch('/api/auth/me');
+  if (!me) return;
+  currentUser = me.user;
+
+  document.getElementById('sidebarUserName').textContent = currentUser.name;
+  document.getElementById('sidebarUserRole').textContent = currentUser.role;
+  document.getElementById('roleBadge').textContent = currentUser.role;
+  document.getElementById('userAvatar').textContent = (currentUser.name || 'U').charAt(0).toUpperCase();
+
+  if (isAdmin()) {
+    document.getElementById('masterNavGroup').classList.remove('hidden');
+  }
+  if (isStaff()) {
+    document.getElementById('btnExportCSV').classList.remove('hidden');
+  }
+
+  // Preload master caches
+  const [rRes, spRes, wRes] = await Promise.all([
+    apiFetch('/api/rooms'),
+    apiFetch('/api/service-providers'),
+    apiFetch('/api/workers'),
+  ]);
+  roomsCache = (rRes && rRes.data) || [];
+  providersCache = (spRes && spRes.data) || [];
+  workersCache = (wRes && wRes.data) || [];
+
+  lucide.createIcons();
+  navigate('dashboard');
+}
+
+init();

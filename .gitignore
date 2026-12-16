@@ -1,0 +1,18 @@
+# Compiled binaries
+*.exe
+aduanfp
+
+# Local SQLite database files
+*.db
+*.db-shm
+*.db-wal
+
+# Environment files
+.env
+.env.local
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
