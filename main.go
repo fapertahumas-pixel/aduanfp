@@ -7,6 +7,7 @@ import (
 	"aduanfp/internal/config"
 	"aduanfp/internal/database"
 	"aduanfp/internal/handlers"
+	"aduanfp/internal/realtime"
 	"aduanfp/internal/repository"
 	"github.com/gin-gonic/gin"
 )
@@ -31,27 +32,36 @@ func main() {
 	spRepo := &repository.ServiceProviderRepo{DB: db}
 	complaintRepo := &repository.ComplaintRepo{DB: db}
 
+	// Real-time SSE Broker untuk notifikasi live admin
+	broker := realtime.NewBroker()
+
 	// Handlers
 	authH := &handlers.AuthHandler{Users: userRepo, JWTSecret: cfg.JWTSecret}
 	dashH := &handlers.DashboardHandler{Complaints: complaintRepo}
-	compH := &handlers.ComplaintHandler{Complaints: complaintRepo}
+	compH := &handlers.ComplaintHandler{Complaints: complaintRepo, Broker: broker}
 	masterH := &handlers.MasterHandler{Rooms: roomRepo, ServiceProviders: spRepo, Users: userRepo}
 	pageH := &handlers.PageHandler{JWTSecret: cfg.JWTSecret}
+	publicH := &handlers.PublicHandler{Complaints: complaintRepo, Rooms: roomRepo, Broker: broker}
 
 	r := gin.Default()
+	r.MaxMultipartMemory = 12 << 20 // 12 MB
 	r.LoadHTMLGlob("web/templates/*")
 	r.Static("/static", "web/static")
+	r.Static("/uploads", "uploads")
 
 	// Halaman Web (Fullstack Monolith Go)
 	r.GET("/login", pageH.LoginPage)
+	r.GET("/lapor", publicH.PublicFormPage) // Formulir Publik Tanpa Login (via QR Code)
 	r.GET("/", pageH.AppPage)
 
-	// Public Auth API
+	// Public API (Auth + Form Aduan Publik)
 	api := r.Group("/api")
 	{
 		api.POST("/auth/login", authH.Login)
 		api.POST("/auth/register", authH.Register)
 		api.POST("/auth/logout", authH.Logout)
+		api.GET("/public/rooms", publicH.PublicRooms)
+		api.POST("/public/complaints", publicH.CreatePublicComplaint)
 	}
 
 	// Protected API (membutuhkan login)
@@ -60,6 +70,8 @@ func main() {
 	{
 		protected.GET("/auth/me", authH.Me)
 		protected.GET("/dashboard", dashH.GetStats)
+		protected.GET("/notifications/stream", auth.RequireRoles("admin", "koordinator", "teknisi"), publicH.StreamNotifications)
+		protected.GET("/notifications/recent", auth.RequireRoles("admin", "koordinator", "teknisi"), publicH.RecentNotifications)
 
 		// Aduan
 		protected.GET("/complaints", compH.List)

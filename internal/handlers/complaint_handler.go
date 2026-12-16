@@ -9,12 +9,14 @@ import (
 
 	"aduanfp/internal/auth"
 	"aduanfp/internal/models"
+	"aduanfp/internal/realtime"
 	"aduanfp/internal/repository"
 	"github.com/gin-gonic/gin"
 )
 
 type ComplaintHandler struct {
 	Complaints *repository.ComplaintRepo
+	Broker     *realtime.Broker
 }
 
 type createComplaintReq struct {
@@ -82,13 +84,39 @@ func (h *ComplaintHandler) Detail(c *gin.Context) {
 }
 
 func (h *ComplaintHandler) Create(c *gin.Context) {
-	var req createComplaintReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Judul, deskripsi, kategori, dan ruangan wajib diisi"})
-		return
+	var title, description, category, priority, photoURL string
+	var roomID int64
+
+	contentType := c.GetHeader("Content-Type")
+	if strings.HasPrefix(contentType, "multipart/form-data") {
+		title = strings.TrimSpace(c.PostForm("title"))
+		description = strings.TrimSpace(c.PostForm("description"))
+		category = strings.TrimSpace(c.PostForm("category"))
+		priority = strings.TrimSpace(c.PostForm("priority"))
+		roomID, _ = strconv.ParseInt(c.PostForm("room_id"), 10, 64)
+		var err error
+		photoURL, err = SaveUploadedImage(c, "photo")
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		if title == "" || description == "" || category == "" || roomID <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Judul, deskripsi, kategori, dan ruangan wajib diisi"})
+			return
+		}
+	} else {
+		var req createComplaintReq
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Judul, deskripsi, kategori, dan ruangan wajib diisi"})
+			return
+		}
+		title = strings.TrimSpace(req.Title)
+		description = strings.TrimSpace(req.Description)
+		category = req.Category
+		priority = req.Priority
+		roomID = req.RoomID
 	}
 
-	priority := req.Priority
 	if priority == "" {
 		priority = "sedang"
 	}
@@ -104,13 +132,14 @@ func (h *ComplaintHandler) Create(c *gin.Context) {
 
 	item := &models.Complaint{
 		TicketCode:   ticketCode,
-		Title:        strings.TrimSpace(req.Title),
-		Description:  strings.TrimSpace(req.Description),
-		Category:     req.Category,
+		Title:        title,
+		Description:  description,
+		Category:     category,
 		Priority:     priority,
 		ReporterID:   uid,
 		ReporterRole: role,
-		RoomID:       req.RoomID,
+		PhotoURL:     photoURL,
+		RoomID:       roomID,
 	}
 
 	id, err := h.Complaints.Create(item, uid)
@@ -119,6 +148,21 @@ func (h *ComplaintHandler) Create(c *gin.Context) {
 		return
 	}
 	created, _ := h.Complaints.FindByID(id)
+	if created != nil && h.Broker != nil {
+		h.Broker.Broadcast(realtime.NotificationEvent{
+			ID:           created.ID,
+			TicketCode:   created.TicketCode,
+			Title:        created.Title,
+			Category:     created.Category,
+			Priority:     created.Priority,
+			ReporterName: created.ReporterName,
+			ReporterRole: created.ReporterRole,
+			RoomName:     created.RoomCode + " - " + created.RoomName,
+			PhotoURL:     created.PhotoURL,
+			Source:       "portal",
+			CreatedAt:    created.CreatedAt,
+		})
+	}
 	c.JSON(http.StatusCreated, gin.H{"data": created, "message": "Aduan berhasil dikirim dengan kode " + ticketCode})
 }
 

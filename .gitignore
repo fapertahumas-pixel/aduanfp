@@ -7,6 +7,9 @@ aduanfp
 *.db-shm
 *.db-wal
 
+# Uploaded user photos
+uploads/
+
 # Environment files
 .env
 .env.local

@@ -4,6 +4,10 @@ let roomsCache = [];
 let providersCache = [];
 let workersCache = [];
 let charts = {};
+let liveNotifications = [];
+let unreadNotifCount = 0;
+let notifSoundEnabled = true;
+let notifEventSource = null;
 
 const STATUS_META = {
   menunggu:     { label: 'Menunggu',     cls: 'bg-amber-50 text-amber-700 border-amber-200' },
@@ -99,6 +103,7 @@ const VIEW_TITLES = {
   dashboard: 'Dashboard & Ringkasan',
   complaints: 'Daftar Aduan Fasilitas',
   create: 'Buat Aduan Baru',
+  qrcode: 'QR Code Form Publik',
   rooms: 'Master Data Ruang',
   providers: 'Tenaga Servis & Vendor',
   users: 'Pengguna & Role',
@@ -118,6 +123,7 @@ function navigate(view) {
   if (view === 'dashboard') loadDashboard();
   if (view === 'complaints') loadComplaints();
   if (view === 'create') populateRoomSelect();
+  if (view === 'qrcode') initQRCodeView();
   if (view === 'rooms') loadRoomsTable();
   if (view === 'providers') loadProvidersTable();
   if (view === 'users') loadUsersTable();
@@ -167,7 +173,10 @@ async function loadDashboard() {
   tbody.innerHTML = recent.length ? recent.map(c => `
     <tr onclick="openComplaintDetail(${c.id})" class="hover:bg-blue-50/40 cursor-pointer transition">
       <td class="px-5 py-3">
-        <div class="text-xs font-bold text-blue-600">${esc(c.ticket_code)}</div>
+        <div class="flex items-center gap-1.5">
+          <span class="text-xs font-bold text-blue-600">${esc(c.ticket_code)}</span>
+          ${c.photo_url ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 font-semibold">📷 Foto</span>` : ''}
+        </div>
         <div class="font-medium text-slate-800 line-clamp-1">${esc(c.title)}</div>
       </td>
       <td class="px-4 py-3">
@@ -357,7 +366,10 @@ async function loadComplaints() {
   tbody.innerHTML = list.length ? list.map(c => `
     <tr class="hover:bg-slate-50/80 transition">
       <td class="px-5 py-3">
-        <div class="text-xs font-bold text-blue-600">${esc(c.ticket_code)}</div>
+        <div class="flex items-center gap-1.5">
+          <span class="text-xs font-bold text-blue-600">${esc(c.ticket_code)}</span>
+          ${c.photo_url ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 font-semibold">📷 Foto</span>` : ''}
+        </div>
         <div class="font-semibold text-slate-800">${esc(c.title)}</div>
         <div class="text-[11px] text-slate-400">${esc(c.category)} • ${fmtDate(c.created_at)}</div>
       </td>
@@ -414,6 +426,15 @@ async function openComplaintDetail(id) {
   document.getElementById('mCategory').textContent = c.category;
   document.getElementById('mCreated').textContent = fmtDate(c.created_at);
   document.getElementById('mDesc').textContent = c.description;
+
+  const photoWrap = document.getElementById('mPhotoWrap');
+  if (c.photo_url) {
+    document.getElementById('mPhotoImg').src = c.photo_url;
+    document.getElementById('mPhotoLink').href = c.photo_url;
+    photoWrap.classList.remove('hidden');
+  } else {
+    photoWrap.classList.add('hidden');
+  }
 
   document.getElementById('mLogs').innerHTML = logs.length ? logs.map(l => `
     <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-xs">
@@ -492,29 +513,256 @@ document.getElementById('handlingForm').addEventListener('submit', async (e) => 
   loadComplaints();
 });
 
-// --- CREATE COMPLAINT ---
+// --- CREATE COMPLAINT (dengan opsional Foto / Screenshot) ---
 function populateRoomSelect() {
   const sel = document.getElementById('cRoom');
   sel.innerHTML = roomsCache.map(r => `<option value="${r.id}">${esc(r.code)} - ${esc(r.name)} (${esc(r.building)})</option>`).join('');
 }
 
+function previewPortalPhoto(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    document.getElementById('cPhotoPreviewImg').src = e.target.result;
+    document.getElementById('cPhotoPlaceholder').classList.add('hidden');
+    document.getElementById('cPhotoPreviewWrap').classList.remove('hidden');
+  };
+  reader.readAsDataURL(file);
+}
+
+function clearPortalPhoto(e) {
+  e.preventDefault();
+  e.stopPropagation();
+  document.getElementById('cPhoto').value = '';
+  document.getElementById('cPhotoPreviewImg').src = '';
+  document.getElementById('cPhotoPlaceholder').classList.remove('hidden');
+  document.getElementById('cPhotoPreviewWrap').classList.add('hidden');
+}
+
 document.getElementById('createComplaintForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const payload = {
-    title: document.getElementById('cTitle').value,
-    room_id: Number(document.getElementById('cRoom').value),
-    category: document.getElementById('cCategory').value,
-    priority: document.getElementById('cPriority').value,
-    description: document.getElementById('cDesc').value,
-  };
-  const res = await apiFetch('/api/complaints', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-  toast(res.message || 'Aduan berhasil dikirim');
+  const fd = new FormData();
+  fd.append('title', document.getElementById('cTitle').value);
+  fd.append('room_id', document.getElementById('cRoom').value);
+  fd.append('category', document.getElementById('cCategory').value);
+  fd.append('priority', document.getElementById('cPriority').value);
+  fd.append('description', document.getElementById('cDesc').value);
+  const photoFile = document.getElementById('cPhoto').files[0];
+  if (photoFile) {
+    fd.append('photo', photoFile);
+  }
+  const res = await fetch('/api/complaints', { method: 'POST', body: fd });
+  const data = await res.json();
+  if (!res.ok) {
+    toast(data.error || 'Gagal mengirim aduan', 'error');
+    return;
+  }
+  toast(data.message || 'Aduan berhasil dikirim');
   document.getElementById('createComplaintForm').reset();
+  document.getElementById('cPhotoPlaceholder').classList.remove('hidden');
+  document.getElementById('cPhotoPreviewWrap').classList.add('hidden');
   navigate('complaints');
 });
+
+// --- QR CODE FORM PUBLIK ---
+function initQRCodeView() {
+  const baseInput = document.getElementById('qrBaseUrl');
+  if (!baseInput.value) {
+    baseInput.value = window.location.origin;
+  }
+  const roomSel = document.getElementById('qrRoomSelect');
+  roomSel.innerHTML = `<option value="">Semua Ruangan (Form Umum)</option>` +
+    roomsCache.map(r => `<option value="${esc(r.code)}">${esc(r.code)} - ${esc(r.name)} (${esc(r.building)})</option>`).join('');
+  generateQRCode();
+  lucide.createIcons();
+}
+
+function generateQRCode() {
+  const base = (document.getElementById('qrBaseUrl').value || window.location.origin).replace(/\/+$/, '');
+  const roomSel = document.getElementById('qrRoomSelect');
+  const roomCode = roomSel ? roomSel.value : '';
+  const url = roomCode ? `${base}/lapor?room=${encodeURIComponent(roomCode)}` : `${base}/lapor`;
+
+  document.getElementById('qrFullUrl').value = url;
+  document.getElementById('qrOpenLink').href = url;
+
+  const opt = roomSel && roomSel.options[roomSel.selectedIndex];
+  document.getElementById('qrRoomLabel').textContent = roomCode && opt ? opt.textContent : 'Semua Ruangan Kampus';
+
+  const box = document.getElementById('qrCanvasBox');
+  box.innerHTML = '';
+  if (typeof QRCode !== 'undefined') {
+    new QRCode(box, {
+      text: url,
+      width: 200,
+      height: 200,
+      colorDark: '#0f172a',
+      colorLight: '#ffffff',
+      correctLevel: QRCode.CorrectLevel.H,
+    });
+  }
+}
+
+function copyQRLink() {
+  const val = document.getElementById('qrFullUrl').value;
+  navigator.clipboard.writeText(val).then(() => toast('Link formulir publik berhasil disalin'));
+}
+
+function downloadQRCode() {
+  const canvas = document.querySelector('#qrCanvasBox canvas');
+  const img = document.querySelector('#qrCanvasBox img');
+  const dataUrl = canvas ? canvas.toDataURL('image/png') : (img ? img.src : '');
+  if (!dataUrl) return;
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  const code = document.getElementById('qrRoomSelect').value || 'umum';
+  a.download = `qr-aduan-${code}.png`;
+  a.click();
+}
+
+function printQRPoster() {
+  const poster = document.getElementById('qrPosterCard').outerHTML;
+  const url = document.getElementById('qrFullUrl').value;
+  const w = window.open('', '_blank', 'width=520,height=680');
+  w.document.write(`
+    <!DOCTYPE html><html><head><title>Cetak QR AduanFP</title>
+    <script src="https://cdn.tailwindcss.com"><\/script></head>
+    <body class="p-8 flex flex-col items-center justify-center min-h-screen bg-white">
+      <div class="w-80">${poster}</div>
+      <div class="mt-4 text-xs text-slate-600 font-mono break-all text-center">${url}</div>
+      <script>setTimeout(() => window.print(), 500);<\/script>
+    </body></html>
+  `);
+  w.document.close();
+}
+
+// --- LIVE SSE NOTIFICATIONS (ADMIN / KOORDINATOR / TEKNISI) ---
+function playNotifSound() {
+  if (!notifSoundEnabled) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(1174.66, ctx.currentTime + 0.14);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.36);
+  } catch (e) {}
+}
+
+function toggleNotifSound() {
+  notifSoundEnabled = !notifSoundEnabled;
+  document.getElementById('btnSoundToggle').textContent = notifSoundEnabled ? '🔊' : '🔇';
+  toast(notifSoundEnabled ? 'Suara notifikasi aktif' : 'Suara notifikasi dimatikan');
+}
+
+function toggleNotifDropdown() {
+  const dd = document.getElementById('notifDropdown');
+  dd.classList.toggle('hidden');
+  if (!dd.classList.contains('hidden')) {
+    markAllNotifRead();
+  }
+}
+
+function markAllNotifRead() {
+  unreadNotifCount = 0;
+  updateNotifBadge();
+}
+
+function updateNotifBadge() {
+  const badge = document.getElementById('notifBadge');
+  if (!badge) return;
+  if (unreadNotifCount > 0) {
+    badge.textContent = unreadNotifCount > 99 ? '99+' : String(unreadNotifCount);
+    badge.classList.remove('hidden');
+  } else {
+    badge.classList.add('hidden');
+  }
+}
+
+function renderNotifList() {
+  const listEl = document.getElementById('notifList');
+  if (!listEl) return;
+  if (!liveNotifications.length) {
+    listEl.innerHTML = `<div class="p-6 text-center text-xs text-slate-400">Belum ada notifikasi aduan baru sesi ini.</div>`;
+    return;
+  }
+  listEl.innerHTML = liveNotifications.map(n => `
+    <div onclick="openFromNotif(${n.id})" class="p-3.5 hover:bg-blue-50/60 cursor-pointer flex gap-3 transition">
+      ${n.photo_url
+        ? `<img src="${esc(n.photo_url)}" class="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0" />`
+        : `<div class="w-11 h-11 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center font-bold text-xs shrink-0">${esc((n.reporter_role || 'P').slice(0,3).toUpperCase())}</div>`
+      }
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] font-bold text-blue-600">${esc(n.ticket_code)}</span>
+          <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 capitalize">${esc(n.source === 'public' ? 'QR Publik' : 'Portal')}</span>
+        </div>
+        <div class="text-xs font-semibold text-slate-900 truncate mt-0.5">${esc(n.title)}</div>
+        <div class="text-[11px] text-slate-500 truncate">${esc(n.reporter_name)} (${esc(n.reporter_role)}) • ${esc(n.room_name)}</div>
+      </div>
+    </div>
+  `).join('');
+}
+
+function openFromNotif(id) {
+  document.getElementById('notifDropdown').classList.add('hidden');
+  openComplaintDetail(id);
+}
+
+async function connectLiveNotifications() {
+  if (!isStaff()) return;
+  document.getElementById('liveNotifWrap').classList.remove('hidden');
+
+  try {
+    const recent = await apiFetch('/api/notifications/recent');
+    if (recent && recent.data) {
+      liveNotifications = recent.data;
+      renderNotifList();
+    }
+  } catch (e) {}
+
+  if (notifEventSource) notifEventSource.close();
+  notifEventSource = new EventSource('/api/notifications/stream');
+
+  notifEventSource.addEventListener('new_complaint', (e) => {
+    try {
+      const ev = JSON.parse(e.data);
+      liveNotifications.unshift(ev);
+      if (liveNotifications.length > 25) liveNotifications.pop();
+      unreadNotifCount += 1;
+      updateNotifBadge();
+      renderNotifList();
+      playNotifSound();
+
+      // Tampilkan Live Banner di Dashboard
+      const banner = document.getElementById('liveBanner');
+      if (banner) {
+        document.getElementById('liveBannerText').textContent =
+          `[${ev.ticket_code}] ${ev.title} — ${ev.reporter_name} (${ev.reporter_role}) di ${ev.room_name}`;
+        document.getElementById('liveBannerBtn').onclick = () => openComplaintDetail(ev.id);
+        banner.classList.remove('hidden');
+      }
+
+      toast(`🔔 Aduan baru masuk: ${ev.ticket_code} - ${ev.title}`);
+
+      // Auto-refresh Dashboard & Daftar Aduan secara live
+      if (!document.getElementById('view-dashboard').classList.contains('hidden')) {
+        loadDashboard();
+      }
+      if (!document.getElementById('view-complaints').classList.contains('hidden')) {
+        loadComplaints();
+      }
+    } catch (err) {}
+  });
+}
 
 // --- MASTER ROOMS ---
 async function loadRoomsTable() {
@@ -683,6 +931,7 @@ async function init() {
   workersCache = (wRes && wRes.data) || [];
 
   lucide.createIcons();
+  connectLiveNotifications();
   navigate('dashboard');
 }
 

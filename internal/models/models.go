@@ -50,6 +50,8 @@ type Complaint struct {
 	ReporterName          string     `json:"reporter_name"`
 	ReporterRole          string     `json:"reporter_role"`
 	ReporterNimNip        string     `json:"reporter_nim_nip"`
+	ReporterPhone         string     `json:"reporter_phone"`
+	PhotoURL              string     `json:"photo_url"`
 	RoomID                int64      `json:"room_id"`
 	RoomCode              string     `json:"room_code"`
 	RoomName              string     `json:"room_name"`

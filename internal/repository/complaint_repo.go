@@ -27,7 +27,12 @@ type ComplaintFilter struct {
 const complaintSelectBase = `
 SELECT
 	c.id, c.ticket_code, c.title, c.description, c.category, c.priority,
-	c.reporter_id, COALESCE(rep.name, ''), c.reporter_role, COALESCE(rep.nim_nip, ''),
+	COALESCE(c.reporter_id, 0),
+	COALESCE(NULLIF(c.public_reporter_name, ''), rep.name, 'Pelapor Publik'),
+	c.reporter_role,
+	COALESCE(NULLIF(c.public_reporter_nim, ''), rep.nim_nip, ''),
+	COALESCE(NULLIF(c.public_reporter_phone, ''), rep.phone, ''),
+	COALESCE(c.photo_url, ''),
 	c.room_id, COALESCE(rm.code, ''), COALESCE(rm.name, ''), COALESCE(rm.building, ''),
 	c.assigned_to, COALESCE(asg.name, ''),
 	c.status, c.handling_type,
@@ -49,7 +54,7 @@ func scanComplaint(scanner interface{ Scan(...interface{}) error }) (models.Comp
 
 	err := scanner.Scan(
 		&c.ID, &c.TicketCode, &c.Title, &c.Description, &c.Category, &c.Priority,
-		&c.ReporterID, &c.ReporterName, &c.ReporterRole, &c.ReporterNimNip,
+		&c.ReporterID, &c.ReporterName, &c.ReporterRole, &c.ReporterNimNip, &c.ReporterPhone, &c.PhotoURL,
 		&c.RoomID, &c.RoomCode, &c.RoomName, &c.RoomBuilding,
 		&assignedTo, &c.AssignedName,
 		&c.Status, &c.HandlingType,
@@ -160,14 +165,28 @@ func (r *ComplaintRepo) GenerateTicketCode() (string, error) {
 
 func (r *ComplaintRepo) Create(c *models.Complaint, actorID int64) (int64, error) {
 	now := time.Now()
+	var repID interface{}
+	var actID interface{}
+	actorLabel := ""
+	if c.ReporterID > 0 {
+		repID = c.ReporterID
+		actID = actorID
+	} else {
+		repID = nil
+		actID = nil
+		actorLabel = c.ReporterName + " (Publik)"
+	}
+
 	res, err := r.DB.Exec(`
 		INSERT INTO complaints (
 			ticket_code, title, description, category, priority,
-			reporter_id, reporter_role, room_id, status, handling_type,
+			reporter_id, reporter_role, public_reporter_name, public_reporter_nim, public_reporter_phone,
+			photo_url, room_id, status, handling_type,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'menunggu', 'belum_ditentukan', ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'menunggu', 'belum_ditentukan', ?, ?)`,
 		c.TicketCode, c.Title, c.Description, c.Category, c.Priority,
-		c.ReporterID, c.ReporterRole, c.RoomID, now, now,
+		repID, c.ReporterRole, c.ReporterName, c.ReporterNimNip, c.ReporterPhone,
+		c.PhotoURL, c.RoomID, now, now,
 	)
 	if err != nil {
 		return 0, err
@@ -177,9 +196,9 @@ func (r *ComplaintRepo) Create(c *models.Complaint, actorID int64) (int64, error
 		return 0, err
 	}
 	_, _ = r.DB.Exec(`
-		INSERT INTO complaint_logs (complaint_id, actor_id, action, note, created_at)
-		VALUES (?, ?, 'Aduan Dibuat', ?, ?)`,
-		id, actorID, fmt.Sprintf("Tiket %s dibuat (%s)", c.TicketCode, c.Category), now,
+		INSERT INTO complaint_logs (complaint_id, actor_id, actor_label, action, note, created_at)
+		VALUES (?, ?, ?, 'Aduan Dibuat', ?, ?)`,
+		id, actID, actorLabel, fmt.Sprintf("Tiket %s dibuat (%s)", c.TicketCode, c.Category), now,
 	)
 	return id, nil
 }
@@ -246,7 +265,9 @@ func (r *ComplaintRepo) Delete(id int64) error {
 
 func (r *ComplaintRepo) GetLogs(complaintID int64) ([]models.ComplaintLog, error) {
 	rows, err := r.DB.Query(`
-		SELECT l.id, l.complaint_id, l.actor_id, COALESCE(u.name, ''), COALESCE(u.role, ''), l.action, l.note, l.created_at
+		SELECT l.id, l.complaint_id, COALESCE(l.actor_id, 0),
+			COALESCE(NULLIF(l.actor_label, ''), u.name, 'Pelapor Publik'),
+			COALESCE(u.role, 'publik'), l.action, l.note, l.created_at
 		FROM complaint_logs l
 		LEFT JOIN users u ON l.actor_id = u.id
 		WHERE l.complaint_id = ?
