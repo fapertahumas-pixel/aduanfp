@@ -3,6 +3,8 @@ let currentUser = null;
 let roomsCache = [];
 let providersCache = [];
 let workersCache = [];
+let usersCache = [];
+let empStatusesCache = [];
 let charts = {};
 let liveNotifications = [];
 let unreadNotifCount = 0;
@@ -1032,47 +1034,218 @@ async function deleteProvider(id) {
   loadProvidersTable();
 }
 
-// --- MASTER USERS ---
-async function loadUsersTable() {
-  const res = await apiFetch('/api/users');
-  if (!res) return;
-  const list = res.data || [];
-  document.getElementById('usersTableBody').innerHTML = list.map(u => `
-    <tr>
-      <td class="px-5 py-3">
-        <div class="font-semibold text-slate-800">${esc(u.name)}</div>
-        <div class="text-xs text-slate-500">${esc(u.email)}</div>
-      </td>
-      <td class="px-4 py-3"><span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 capitalize">${esc(u.role)}</span></td>
-      <td class="px-4 py-3 text-slate-600 text-xs">${esc(u.nim_nip || '-')}</td>
-      <td class="px-4 py-3 text-slate-600 text-xs">${esc(u.unit_kerja || '-')}</td>
-      <td class="px-4 py-3 text-slate-600 text-xs">${esc(u.specialty || '-')}</td>
-      <td class="px-4 py-3 text-slate-600 text-xs">${esc(u.phone || '-')}</td>
-    </tr>
-  `).join('');
+// --- MASTER USERS & EMPLOYMENT STATUSES ---
+function formatWaLink(num) {
+  const digits = String(num || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0')) return 'https://wa.me/62' + digits.slice(1);
+  if (digits.startsWith('62')) return 'https://wa.me/' + digits;
+  return 'https://wa.me/62' + digits;
 }
 
-function openUserModal() { document.getElementById('userModal').classList.remove('hidden'); }
+async function loadEmpStatuses() {
+  const res = await apiFetch('/api/employment-statuses');
+  if (!res) return;
+  empStatusesCache = res.data || [];
+  const sel = document.getElementById('uEmpStatus');
+  if (sel) {
+    const prev = sel.value;
+    sel.innerHTML = `<option value="">-- Pilih Status --</option>` +
+      empStatusesCache.map(s => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join('');
+    if (prev) sel.value = prev;
+  }
+  const listEl = document.getElementById('statusCatList');
+  if (listEl) {
+    listEl.innerHTML = empStatusesCache.length ? empStatusesCache.map(s => `
+      <div class="px-3.5 py-2.5 flex items-center justify-between text-sm">
+        <span class="font-semibold text-slate-800">${esc(s.name)}</span>
+        <button type="button" onclick="deleteStatusCat(${s.id})" class="text-xs font-semibold text-rose-600 hover:underline">Hapus</button>
+      </div>
+    `).join('') : '<div class="p-4 text-center text-xs text-slate-400">Belum ada kategori status.</div>';
+  }
+}
+
+async function loadUsersTable() {
+  await loadEmpStatuses();
+  const res = await apiFetch('/api/users');
+  if (!res) return;
+  usersCache = res.data || [];
+  document.getElementById('usersTableBody').innerHTML = usersCache.map(u => {
+    const waNum = u.whatsapp || u.phone || '';
+    const waLink = formatWaLink(waNum);
+    return `
+      <tr class="hover:bg-slate-50/70 transition">
+        <td class="px-5 py-3">
+          <div class="flex items-center gap-3">
+            ${u.photo_url
+              ? `<a href="${esc(u.photo_url)}" target="_blank"><img src="${esc(u.photo_url)}" alt="${esc(u.name)}" class="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0" /></a>`
+              : `<div class="w-10 h-10 rounded-full bg-blue-100 text-blue-700 font-heading font-bold text-sm flex items-center justify-center shrink-0">${esc((u.name || 'U').charAt(0).toUpperCase())}</div>`
+            }
+            <div>
+              <div class="font-semibold text-slate-800">${esc(u.name)}</div>
+              <div class="text-xs text-slate-500">${esc(u.email)}</div>
+            </div>
+          </div>
+        </td>
+        <td class="px-4 py-3 space-y-1">
+          <div><span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 capitalize">${esc(u.role)}</span></div>
+          ${u.employment_status ? `<div><span class="px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">${esc(u.employment_status)}</span></div>` : ''}
+        </td>
+        <td class="px-4 py-3 text-xs">
+          <div class="font-medium text-slate-700">${esc(u.nim_nip || '-')}</div>
+          <div class="text-slate-500">${esc(u.unit_kerja || '-')}</div>
+        </td>
+        <td class="px-4 py-3 text-xs">
+          ${waNum
+            ? `<a href="${waLink}" target="_blank" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-semibold border border-emerald-200">💬 ${esc(waNum)}</a>`
+            : `<span class="text-slate-400">-</span>`
+          }
+        </td>
+        <td class="px-4 py-3 text-slate-600 text-xs">${esc(u.specialty || '-')}</td>
+        <td class="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
+          <button onclick="openEditUserModal(${u.id})" class="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold">Edit</button>
+          <button onclick="deleteUser(${u.id}, '${esc(u.name)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold">Hapus</button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function previewUserPhoto(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    document.getElementById('uPhotoImg').src = e.target.result;
+    document.getElementById('uPhotoImg').classList.remove('hidden');
+    document.getElementById('uPhotoInitial').classList.add('hidden');
+  };
+  reader.readAsDataURL(file);
+}
+
+async function openUserModal() {
+  await loadEmpStatuses();
+  document.getElementById('userForm').reset();
+  document.getElementById('uId').value = '';
+  document.getElementById('userModalTitle').textContent = 'Tambah Pengguna Baru';
+  document.getElementById('uPass').required = true;
+  document.getElementById('uPass').value = 'password123';
+  document.getElementById('uPassHint').textContent = '*';
+  document.getElementById('uSubmitBtn').textContent = 'Simpan Pengguna';
+  document.getElementById('uPhotoImg').classList.add('hidden');
+  document.getElementById('uPhotoInitial').classList.remove('hidden');
+  document.getElementById('uPhotoInitial').textContent = 'U';
+  document.getElementById('userModal').classList.remove('hidden');
+}
+
+async function openEditUserModal(id) {
+  await loadEmpStatuses();
+  const u = usersCache.find(x => x.id === id);
+  if (!u) return;
+  document.getElementById('userForm').reset();
+  document.getElementById('uId').value = u.id;
+  document.getElementById('userModalTitle').textContent = 'Edit Pengguna: ' + u.name;
+  document.getElementById('uName').value = u.name || '';
+  document.getElementById('uEmail').value = u.email || '';
+  document.getElementById('uPass').required = false;
+  document.getElementById('uPass').value = '';
+  document.getElementById('uPassHint').textContent = '(kosongkan jika tidak ganti)';
+  document.getElementById('uRole').value = u.role || 'mahasiswa';
+  document.getElementById('uEmpStatus').value = u.employment_status || '';
+  document.getElementById('uWhatsApp').value = u.whatsapp || u.phone || '';
+  document.getElementById('uNim').value = u.nim_nip || '';
+  document.getElementById('uUnit').value = u.unit_kerja || '';
+  document.getElementById('uSpec').value = u.specialty || '';
+  document.getElementById('uSubmitBtn').textContent = 'Simpan Perubahan';
+
+  if (u.photo_url) {
+    document.getElementById('uPhotoImg').src = u.photo_url;
+    document.getElementById('uPhotoImg').classList.remove('hidden');
+    document.getElementById('uPhotoInitial').classList.add('hidden');
+  } else {
+    document.getElementById('uPhotoImg').classList.add('hidden');
+    document.getElementById('uPhotoInitial').classList.remove('hidden');
+    document.getElementById('uPhotoInitial').textContent = (u.name || 'U').charAt(0).toUpperCase();
+  }
+  document.getElementById('userModal').classList.remove('hidden');
+}
+
+async function quickAddEmpStatus() {
+  const name = prompt('Masukkan nama kategori status baru (contoh: CS, P3K, PPPK, Kontrak, dll.):');
+  if (!name || !name.trim()) return;
+  await apiFetch('/api/employment-statuses', {
+    method: 'POST',
+    body: JSON.stringify({ name: name.trim() }),
+  });
+  await loadEmpStatuses();
+  document.getElementById('uEmpStatus').value = name.trim();
+  toast(`Kategori status "${name.trim()}" ditambahkan`);
+}
+
+async function openStatusCatModal() {
+  await loadEmpStatuses();
+  document.getElementById('statusCatModal').classList.remove('hidden');
+}
+
+document.getElementById('statusCatForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = document.getElementById('newStatusCatName');
+  const name = input.value.trim();
+  if (!name) return;
+  await apiFetch('/api/employment-statuses', {
+    method: 'POST',
+    body: JSON.stringify({ name }),
+  });
+  input.value = '';
+  toast(`Kategori status "${name}" berhasil ditambahkan`);
+  await loadEmpStatuses();
+});
+
+async function deleteStatusCat(id) {
+  if (!confirm('Hapus kategori status ini?')) return;
+  await apiFetch('/api/employment-statuses/' + id, { method: 'DELETE' });
+  toast('Kategori status dihapus');
+  await loadEmpStatuses();
+}
+
 document.getElementById('userForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  await apiFetch('/api/users', {
-    method: 'POST',
-    body: JSON.stringify({
-      name: document.getElementById('uName').value,
-      email: document.getElementById('uEmail').value,
-      password: document.getElementById('uPass').value,
-      role: document.getElementById('uRole').value,
-      nim_nip: document.getElementById('uNim').value,
-      unit_kerja: document.getElementById('uUnit').value,
-      phone: document.getElementById('uPhone').value,
-      specialty: document.getElementById('uSpec').value,
-    })
-  });
-  toast('Pengguna berhasil ditambahkan');
+  const id = document.getElementById('uId').value;
+  const fd = new FormData();
+  fd.append('name', document.getElementById('uName').value);
+  fd.append('email', document.getElementById('uEmail').value);
+  const pass = document.getElementById('uPass').value;
+  if (pass) fd.append('password', pass);
+  fd.append('role', document.getElementById('uRole').value);
+  fd.append('employment_status', document.getElementById('uEmpStatus').value);
+  fd.append('whatsapp', document.getElementById('uWhatsApp').value);
+  fd.append('phone', document.getElementById('uWhatsApp').value);
+  fd.append('nim_nip', document.getElementById('uNim').value);
+  fd.append('unit_kerja', document.getElementById('uUnit').value);
+  fd.append('specialty', document.getElementById('uSpec').value);
+  const photo = document.getElementById('uPhoto').files[0];
+  if (photo) fd.append('photo', photo);
+
+  const url = id ? `/api/users/${id}` : '/api/users';
+  const method = id ? 'PUT' : 'POST';
+  const res = await fetch(url, { method, body: fd });
+  const data = await res.json();
+  if (!res.ok) {
+    toast(data.error || 'Gagal menyimpan pengguna', 'error');
+    return;
+  }
+  toast(data.message || 'Data pengguna tersimpan');
   document.getElementById('userForm').reset();
   closeModal('userModal');
   loadUsersTable();
 });
+
+async function deleteUser(id, name) {
+  if (!confirm(`Yakin ingin menghapus pengguna "${name}"?`)) return;
+  await apiFetch('/api/users/' + id, { method: 'DELETE' });
+  toast('Pengguna berhasil dihapus');
+  loadUsersTable();
+}
 
 function closeModal(id) {
   document.getElementById(id).classList.add('hidden');

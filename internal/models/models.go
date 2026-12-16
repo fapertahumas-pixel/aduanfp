@@ -3,16 +3,25 @@ package models
 import "time"
 
 type User struct {
-	ID           int64     `json:"id"`
-	Name         string    `json:"name"`
-	Email        string    `json:"email"`
-	PasswordHash string    `json:"-"`
-	Role         string    `json:"role"`
-	NimNip       string    `json:"nim_nip"`
-	UnitKerja    string    `json:"unit_kerja"`
-	Phone        string    `json:"phone"`
-	Specialty    string    `json:"specialty"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID               int64     `json:"id"`
+	Name             string    `json:"name"`
+	Email            string    `json:"email"`
+	PasswordHash     string    `json:"-"`
+	Role             string    `json:"role"`
+	NimNip           string    `json:"nim_nip"`
+	UnitKerja        string    `json:"unit_kerja"`
+	Phone            string    `json:"phone"`
+	WhatsApp         string    `json:"whatsapp"`
+	EmploymentStatus string    `json:"employment_status"` // CS, P3K, PNS, atau kategori custom
+	PhotoURL         string    `json:"photo_url"`
+	Specialty        string    `json:"specialty"`
+	CreatedAt        time.Time `json:"created_at"`
+}
+
+type EmploymentStatus struct {
+	ID        int64     `json:"id"`
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type Room struct {

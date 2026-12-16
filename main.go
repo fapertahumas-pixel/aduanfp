@@ -104,6 +104,11 @@ func main() {
 			admin.GET("/users", masterH.ListUsers)
 			admin.POST("/users", masterH.CreateUser)
 			admin.PUT("/users/:id", masterH.UpdateUser)
+			admin.DELETE("/users/:id", masterH.DeleteUser)
+
+			admin.GET("/employment-statuses", masterH.ListEmploymentStatuses)
+			admin.POST("/employment-statuses", masterH.CreateEmploymentStatus)
+			admin.DELETE("/employment-statuses/:id", masterH.DeleteEmploymentStatus)
 		}
 	}
 

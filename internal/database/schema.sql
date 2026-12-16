@@ -13,7 +13,17 @@ CREATE TABLE IF NOT EXISTS users (
     nim_nip TEXT DEFAULT '',
     unit_kerja TEXT DEFAULT '',
     phone TEXT DEFAULT '',
+    whatsapp TEXT DEFAULT '',
+    employment_status TEXT DEFAULT '',
+    photo_url TEXT DEFAULT '',
     specialty TEXT DEFAULT '',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 1b. Tabel Kategori Status Kepegawaian / Pengguna (CS, P3K, PNS, dll. - bisa ditambah admin)
+CREATE TABLE IF NOT EXISTS employment_statuses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
